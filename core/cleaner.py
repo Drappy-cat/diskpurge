@@ -23,6 +23,7 @@ from core.analyzer import (
     SoftwareAnalyzer,
     _format_age,
 )
+from core.duplicates import DuplicateScanner
 
 
 # Windows Recycle Bin API helper

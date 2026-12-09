@@ -22,6 +22,7 @@ sys.path.insert(0, str(BASE_DIR))
 from core.cleaner import (
     JunkScanner,
     SoftwareAnalyzer,
+    DuplicateScanner,
     get_disk_c_info,
     get_recycle_bin_info,
     empty_recycle_bin,
@@ -114,6 +115,16 @@ class CleanerHTTPHandler(BaseHTTPRequestHandler):
             self.send_json(res, is_head=is_head)
             return
 
+        # API: Duplicate File Finder (3-stage SHA-256)
+        if path == "/api/scan-duplicates":
+            try:
+                min_mb = float(query.get("min_mb", ["1"])[0])
+            except ValueError:
+                min_mb = 1.0
+            res = DuplicateScanner(user_profile=scanner.user_profile).scan_duplicates(min_size_mb=min_mb)
+            self.send_json(res, is_head=is_head)
+            return
+
         # API: Project Dependencies (node_modules & .venv)
         if path == "/api/scan-dependencies":
             res = DependencyScanner.scan_dependencies()
@@ -134,7 +145,7 @@ class CleanerHTTPHandler(BaseHTTPRequestHandler):
 
         # API: Health Check
         if path == "/api/ping":
-            self.send_json({"status": "pong", "version": "3.2.0", "is_admin": is_admin()}, is_head=is_head)
+            self.send_json({"status": "pong", "version": "3.3.0", "is_admin": is_admin()}, is_head=is_head)
             return
 
         # Static files serving

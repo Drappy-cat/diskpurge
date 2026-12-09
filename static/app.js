@@ -28,6 +28,11 @@ const state = {
     largeFiles: [],
     largeSelectedPaths: new Set(),
 
+    // Duplicate Finder state
+    duplicateGroups: [],
+    duplicateSelectedPaths: new Set(),
+    duplicatesLoaded: false,
+
     // Software Analyzer state
     softwareItems: [],
     softwareStats: null,
@@ -233,6 +238,11 @@ function initEventListeners() {
     document.getElementById('btn-large-select-safe').addEventListener('click', () => selectSafeLargeFiles());
     document.getElementById('btn-large-delete-selected').addEventListener('click', () => openConfirmModal('large'));
 
+    // Duplicate File Finder Events
+    document.getElementById('btn-scan-duplicates').addEventListener('click', () => fetchDuplicates(true));
+    document.getElementById('btn-dup-select-copies').addEventListener('click', () => selectDuplicateCopiesOnly());
+    document.getElementById('btn-dup-delete-selected').addEventListener('click', () => openConfirmModal('duplicates'));
+
     // Other Views Events
     document.getElementById('btn-refresh-storage').addEventListener('click', () => fetchStorageAnalyzer());
     document.getElementById('btn-scan-dependencies').addEventListener('click', () => fetchProjectDependencies());
@@ -254,6 +264,8 @@ function switchView(viewName) {
 
     if (viewName === 'software_analyzer' && !state.softwareLoaded) {
         fetchSoftwareAnalysis();
+    } else if (viewName === 'duplicates' && !state.duplicatesLoaded) {
+        fetchDuplicates();
     } else if (viewName === 'storage_analyzer' && !state.storageData) {
         fetchStorageAnalyzer();
     } else if (viewName === 'project_cleaner' && state.dependencies.length === 0) {
@@ -1242,6 +1254,145 @@ function updateLargeSelectedCounter() {
 }
 
 // =========================================================================
+// VIEW 3B: Duplicate File Finder (SHA-256 Deduplicator)
+// =========================================================================
+
+async function fetchDuplicates(forceMsg = false) {
+    const minMb = document.getElementById('select-dup-min-size').value;
+    const container = document.getElementById('duplicates-container');
+    container.innerHTML = '<div class="loading-placeholder">Menjalankan pemindaian duplikat 3 tahap (Size → Partial Hash → SHA-256)...</div>';
+
+    try {
+        const res = await fetch(`/api/scan-duplicates?min_mb=${minMb}`);
+        const data = await res.json();
+        state.duplicateGroups = data.groups || [];
+        state.duplicatesLoaded = true;
+
+        document.getElementById('dup-stat-groups').textContent = (data.total_groups || 0).toLocaleString();
+        document.getElementById('dup-stat-copies').textContent = (data.total_duplicate_files || 0).toLocaleString();
+        document.getElementById('dup-stat-reclaim').textContent = data.reclaimable_formatted || '0 B';
+        document.getElementById('dup-stat-scanned').textContent =
+            `${(data.total_scanned_files || 0).toLocaleString()} file diperiksa (${data.scan_duration_sec}s)`;
+
+        // Auto-select redundant copies while leaving originals untouched
+        selectDuplicateCopiesOnly(false);
+
+        if (forceMsg) {
+            showToast(`Ditemukan ${data.total_groups} grup duplikat (${data.reclaimable_formatted} bisa dihemat).`, 'success');
+        }
+    } catch (err) {
+        container.innerHTML = `<div class="loading-placeholder">Gagal memindai duplikat: ${escapeHtml(err.message)}</div>`;
+    }
+}
+
+function selectDuplicateCopiesOnly(showNotification = true) {
+    state.duplicateSelectedPaths.clear();
+    let bytes = 0;
+    for (const grp of state.duplicateGroups) {
+        for (const f of (grp.files || [])) {
+            if (!f.is_keep_recommended) {
+                state.duplicateSelectedPaths.add(f.path);
+                bytes += f.size_bytes;
+            }
+        }
+    }
+    updateDuplicateSelectedCounter();
+    renderDuplicates();
+    if (showNotification && state.duplicateGroups.length > 0) {
+        showToast(`Dipilih ${state.duplicateSelectedPaths.size} salinan duplikat (${formatBytes(bytes)}). 1 salinan asli per grup tetap aman!`, 'info');
+    }
+}
+
+function updateDuplicateSelectedCounter() {
+    const btn = document.getElementById('btn-dup-delete-selected');
+    const span = document.getElementById('dup-selected-count');
+    span.textContent = state.duplicateSelectedPaths.size;
+    btn.disabled = state.duplicateSelectedPaths.size === 0;
+}
+
+function renderDuplicates() {
+    const container = document.getElementById('duplicates-container');
+    if (state.duplicateGroups.length === 0) {
+        container.innerHTML = `
+            <div class="empty-state" style="padding: 44px 20px;">
+                <h3>🎉 Tidak Ada File Duplikat Ditemukan</h3>
+                <p>Tidak ditemukan file kembar identik di atas batas ukuran yang dipilih.</p>
+            </div>
+        `;
+        return;
+    }
+
+    container.innerHTML = state.duplicateGroups.map(grp => `
+        <div class="dup-group-card">
+            <div class="dup-group-header">
+                <div style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap;">
+                    <strong>🪞 ${escapeHtml(grp.primary_name)}</strong>
+                    <span class="dup-hash-tag" title="SHA-256: ${escapeHtml(grp.sha256)}">SHA-256: ${escapeHtml(grp.sha256_short)}</span>
+                    <span class="cat-files-pill">${grp.count} salinan &times; ${escapeHtml(grp.size_formatted)}</span>
+                </div>
+                <span class="safety-pill safe">Potensi Hemat: ${escapeHtml(grp.wasted_formatted)}</span>
+            </div>
+            <div class="cat-items-wrapper expanded" style="max-height: none;">
+                <table class="items-table">
+                    <thead>
+                        <tr>
+                            <th style="width: 40px;">Pilih</th>
+                            <th>Nama File &amp; Lokasi</th>
+                            <th style="width: 215px;">Status Keamanan</th>
+                            <th style="width: 110px;">Ukuran</th>
+                            <th style="width: 135px;">Modifikasi</th>
+                            <th style="width: 70px; text-align: right;">Buka</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        ${(grp.files || []).map(f => `
+                            <tr class="${f.is_keep_recommended ? 'dup-original-row' : ''}">
+                                <td>
+                                    <label class="custom-chk">
+                                        <input type="checkbox" class="dup-chk" data-path="${encodeURIComponent(f.path)}" ${state.duplicateSelectedPaths.has(f.path) ? 'checked' : ''}>
+                                        <span class="chk-box"></span>
+                                    </label>
+                                </td>
+                                <td>
+                                    <div class="file-meta-name">${escapeHtml(f.name)}</div>
+                                    <div class="file-meta-path" title="${escapeHtml(f.path)}">${escapeHtml(f.path)}</div>
+                                </td>
+                                <td>
+                                    <span class="safety-pill ${f.is_keep_recommended ? 'very_safe' : 'safe'}">
+                                        ${f.safety_emoji} ${escapeHtml(f.safety_label)}
+                                    </span>
+                                    <div class="reason-subtext">${escapeHtml(f.safety_reason)}</div>
+                                </td>
+                                <td class="file-size-cell">${escapeHtml(f.size_formatted)}</td>
+                                <td style="color: var(--text-muted);">${escapeHtml(f.modified_date || '-')}</td>
+                                <td>
+                                    <div class="file-actions-cell">
+                                        <button class="action-icon-btn" data-path="${encodeURIComponent(f.path)}" onclick="openInExplorerEncoded(this)" title="Buka di Explorer">
+                                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" class="action-svg">
+                                                <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"></path>
+                                            </svg>
+                                        </button>
+                                    </div>
+                                </td>
+                            </tr>
+                        `).join('')}
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    `).join('');
+
+    container.querySelectorAll('.dup-chk').forEach(chk => {
+        chk.addEventListener('change', (e) => {
+            const p = decodeURIComponent(e.target.getAttribute('data-path'));
+            if (e.target.checked) state.duplicateSelectedPaths.add(p);
+            else state.duplicateSelectedPaths.delete(p);
+            updateDuplicateSelectedCounter();
+        });
+    });
+}
+
+// =========================================================================
 // VIEW 4: Project Dependencies (Active vs Dormant Project Detection)
 // =========================================================================
 
@@ -1487,7 +1638,9 @@ function openConfirmModal(source = 'junk', singleItem = null) {
         const s = singleItem.safety || 'caution';
         if (counts[s] !== undefined) counts[s]++;
     } else {
-        const pathSet = source === 'large' ? state.largeSelectedPaths : state.selectedPaths;
+        const pathSet = source === 'large'
+            ? state.largeSelectedPaths
+            : (source === 'duplicates' ? state.duplicateSelectedPaths : state.selectedPaths);
         if (pathSet.size === 0) return;
         itemCount = pathSet.size;
 
@@ -1496,6 +1649,16 @@ function openConfirmModal(source = 'junk', singleItem = null) {
                 if (pathSet.has(lf.path)) {
                     totalBytes += lf.size_bytes;
                     if (counts[lf.safety] !== undefined) counts[lf.safety]++;
+                }
+            }
+        } else if (source === 'duplicates') {
+            for (const grp of state.duplicateGroups) {
+                for (const f of (grp.files || [])) {
+                    if (pathSet.has(f.path)) {
+                        totalBytes += f.size_bytes;
+                        const s = f.is_keep_recommended ? 'risky' : 'safe';
+                        if (counts[s] !== undefined) counts[s]++;
+                    }
                 }
             }
         } else {
@@ -1518,8 +1681,8 @@ function openConfirmModal(source = 'junk', singleItem = null) {
         : `Apakah Anda yakin ingin membersihkan ${itemCount.toLocaleString()} item terpilih?`;
     document.getElementById('modal-dry-run-chk').checked = false;
 
-    // Smart default: auto-pick Recycle Bin if any caution/risky item is included
-    const defaultMode = (counts.caution > 0 || counts.risky > 0) ? 'recycle' : 'permanent';
+    // Smart default: auto-pick Recycle Bin if any caution/risky item or user duplicate is included
+    const defaultMode = (counts.caution > 0 || counts.risky > 0 || source === 'duplicates') ? 'recycle' : 'permanent';
     const targetRadio = document.querySelector(`input[name="modal-delete-mode"][value="${defaultMode}"]`);
     if (targetRadio) targetRadio.checked = true;
 
@@ -1554,7 +1717,11 @@ async function executeClean() {
 
     const paths = singleItem
         ? [singleItem.path]
-        : Array.from(source === 'large' ? state.largeSelectedPaths : state.selectedPaths);
+        : Array.from(
+            source === 'large'
+                ? state.largeSelectedPaths
+                : (source === 'duplicates' ? state.duplicateSelectedPaths : state.selectedPaths)
+        );
 
     showToast(
         dryRun
@@ -1588,6 +1755,8 @@ async function executeClean() {
 
                 if (source === 'large' || source === 'single_large') {
                     setTimeout(() => fetchLargeFiles(), 500);
+                } else if (source === 'duplicates') {
+                    setTimeout(() => fetchDuplicates(), 500);
                 } else {
                     const banner = document.getElementById('results-banner');
                     document.getElementById('results-title').textContent = moveToRecycle

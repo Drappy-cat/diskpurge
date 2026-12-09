@@ -48,7 +48,7 @@ class TestHTTPAPI(unittest.TestCase):
         self.assertEqual(code, 200)
         payload = json.loads(body)
         self.assertEqual(payload["status"], "pong")
-        self.assertEqual(payload["version"], "3.2.0")
+        self.assertEqual(payload["version"], "3.3.0")
 
         code, body = _invoke_handler("GET", "/api/disk")
         self.assertEqual(code, 200)
@@ -102,6 +102,13 @@ class TestHTTPAPI(unittest.TestCase):
         self.assertEqual(code, 200)
         self.assertEqual(json.loads(body)["delete_mode"], "recycle")
         mocked.assert_called_once_with([r"C:\Temp\demo.tmp"], dry_run=False, move_to_recycle=True)
+
+    def test_scan_duplicates_endpoint(self):
+        with patch("app.DuplicateScanner.scan_duplicates", return_value={"status": "success", "total_groups": 1}) as mocked:
+            code, body = _invoke_handler("GET", "/api/scan-duplicates?min_mb=5")
+        self.assertEqual(code, 200)
+        self.assertEqual(json.loads(body)["total_groups"], 1)
+        mocked.assert_called_once_with(min_size_mb=5.0)
 
     def test_scan_large_forwards_safety_and_usage_filters(self):
         with patch.object(app.scanner, "scan_large_files", return_value={"items": [], "total_files": 0}) as mocked:
