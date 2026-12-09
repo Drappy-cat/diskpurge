@@ -1,0 +1,145 @@
+import os
+import tempfile
+import time
+import unittest
+from unittest.mock import patch
+
+from core.analyzer import UsageTelemetryEngine
+from core.cleaner import JunkScanner
+
+
+class TestJunkScannerSafetyAndCleaning(unittest.TestCase):
+    def setUp(self):
+        with patch.object(UsageTelemetryEngine, "refresh", return_value=None):
+            self.scanner = JunkScanner()
+        self.scanner.telemetry._cache_ts = time.time() + 9999
+
+    def test_protected_system_paths_strictly_blocked(self):
+        blocked = [
+            r"C:\Windows",
+            r"C:\Windows\System32",
+            r"C:\Windows\System32\kernel32.dll",
+            r"C:\Windows\SysWOW64",
+            r"C:\Windows\WinSxS",
+            r"C:\Windows\Installer",
+            r"C:\Program Files",
+            r"C:\Program Files\Git",
+            r"C:\Program Files (x86)",
+            r"C:\Users",
+            r"C:",
+            self.scanner.local_appdata,
+            self.scanner.appdata,
+            self.scanner.user_profile,
+        ]
+        for path in blocked:
+            allowed, reason = self.scanner._is_path_allowed_for_deletion(os.path.normpath(path).lower())
+            self.assertFalse(allowed, f"Path should be blocked: {path}")
+            self.assertTrue(reason)
+
+    def test_explicit_safe_windows_cache_subtrees_allowed(self):
+        allowed_paths = [
+            r"C:\Windows\Temp\old_setup.tmp",
+            r"C:\Windows\SoftwareDistribution\Download\update.cab",
+            r"C:\Windows\Logs\CBS\CBS.persist.log",
+            r"C:\Windows\Minidump\010126.dmp",
+            r"C:\Program Files (x86)\Steam\steamapps\shadercache\12345",
+        ]
+        for path in allowed_paths:
+            allowed, _ = self.scanner._is_path_allowed_for_deletion(os.path.normpath(path).lower())
+            self.assertTrue(allowed, f"Safe cache subtree should be allowed: {path}")
+
+    def test_delete_items_dry_run_and_real_temp_cleanup(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            f1 = os.path.join(tmpdir, "cache1.tmp")
+            f2 = os.path.join(tmpdir, "cache2.log")
+            with open(f1, "wb") as fp:
+                fp.write(b"a" * 2048)
+            with open(f2, "wb") as fp:
+                fp.write(b"b" * 1024)
+
+            # Dry run keeps files intact
+            dry = self.scanner.delete_items([f1, f2, r"C:\Windows\System32"], dry_run=True)
+            self.assertEqual(dry["deleted_count"], 2)
+            self.assertEqual(dry["skipped_count"], 1)
+            self.assertEqual(dry["freed_bytes"], 3072)
+            self.assertTrue(os.path.exists(f1))
+            self.assertTrue(os.path.exists(f2))
+
+            # Actual run removes safe temp files but skips protected System32
+            real = self.scanner.delete_items([f1, f2, r"C:\Windows\System32"], dry_run=False)
+            self.assertEqual(real["deleted_count"], 2)
+            self.assertEqual(real["skipped_count"], 1)
+            self.assertFalse(os.path.exists(f1))
+            self.assertFalse(os.path.exists(f2))
+
+    def test_fast_scan_category_keeps_top_largest_and_tracks_dormant(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            now = time.time()
+            # Create 5 files of sizes 100..500 bytes, keep top 2
+            for i in range(1, 6):
+                p = os.path.join(tmpdir, f"item_{i}.tmp")
+                with open(p, "wb") as fp:
+                    fp.write(b"x" * (i * 100))
+                # Make files 1..3 old (>45 days) and files 4..5 recent
+                ts = now - (45 * 86400) if i <= 3 else now - 86400
+                os.utime(p, (ts, ts))
+
+            target_info = {
+                "name": "Temp Test",
+                "category": "temp",
+                "safety": "very_safe",
+                "description": "Test",
+                "paths": [tmpdir],
+                "max_depth": 2,
+            }
+            res = self.scanner.fast_scan_category("test_temp", target_info, max_items=2)
+            self.assertEqual(res["total_files"], 5)
+            self.assertEqual(res["total_bytes"], 1500)
+            self.assertEqual(res["dormant_files"], 3)
+            self.assertEqual(res["dormant_bytes"], 600)
+            self.assertTrue(res["truncated"])
+            # Top 2 largest must be item_5 (500B) and item_4 (400B)
+            self.assertEqual([it["size_bytes"] for it in res["items"]], [500, 400])
+
+    def test_delete_category_respects_min_age_days_and_file_filter(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            now = time.time()
+            old_thumb = os.path.join(tmpdir, "thumbcache_32.db")
+            new_thumb = os.path.join(tmpdir, "thumbcache_96.db")
+            unrelated = os.path.join(tmpdir, "important_explorer.dat")
+
+            for p, age in ((old_thumb, 45), (new_thumb, 2), (unrelated, 60)):
+                with open(p, "wb") as fp:
+                    fp.write(b"z" * 512)
+                ts = now - age * 86400
+                os.utime(p, (ts, ts))
+
+            fake_targets = {
+                "thumb_test": {
+                    "name": "Thumbs",
+                    "category": "temp",
+                    "safety": "very_safe",
+                    "paths": [tmpdir],
+                    "file_filter": lambda n: n.startswith("thumbcache_"),
+                    "max_depth": 2,
+                }
+            }
+
+            with patch.object(self.scanner, "get_scan_targets", return_value=fake_targets):
+                res = self.scanner.delete_category("thumb_test", dry_run=False, min_age_days=30)
+
+            self.assertEqual(res["deleted_count"], 1)
+            self.assertEqual(res["freed_bytes"], 512)
+            self.assertFalse(os.path.exists(old_thumb))
+            self.assertTrue(os.path.exists(new_thumb))
+            self.assertTrue(os.path.exists(unrelated))
+
+    def test_format_size(self):
+        self.assertEqual(JunkScanner.format_size(500), "500 B")
+        self.assertEqual(JunkScanner.format_size(2048), "2.0 KB")
+        self.assertEqual(JunkScanner.format_size(5 * 1024 * 1024), "5.0 MB")
+        self.assertEqual(JunkScanner.format_size(2 * 1024 * 1024 * 1024), "2.00 GB")
+
+
+if __name__ == "__main__":
+    unittest.main()

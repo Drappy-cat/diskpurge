@@ -134,7 +134,7 @@ class CleanerHTTPHandler(BaseHTTPRequestHandler):
 
         # API: Health Check
         if path == "/api/ping":
-            self.send_json({"status": "pong", "version": "2.0.0", "is_admin": is_admin()}, is_head=is_head)
+            self.send_json({"status": "pong", "version": "3.1.0", "is_admin": is_admin()}, is_head=is_head)
             return
 
         # Static files serving
@@ -145,7 +145,14 @@ class CleanerHTTPHandler(BaseHTTPRequestHandler):
 
         target_file = STATIC_DIR / file_name
 
-        if target_file.is_file() and str(target_file.resolve()).startswith(str(STATIC_DIR.resolve())):
+        try:
+            resolved_target = target_file.resolve()
+            resolved_static = STATIC_DIR.resolve()
+            is_inside_static = resolved_target.is_relative_to(resolved_static)
+        except Exception:
+            is_inside_static = False
+
+        if target_file.is_file() and is_inside_static:
             content_type = "text/plain"
             if file_name.endswith(".html"):
                 content_type = "text/html; charset=utf-8"
