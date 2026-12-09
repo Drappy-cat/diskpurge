@@ -42,9 +42,13 @@ const state = {
     startupStats: null,
     startupLoaded: false,
 
-    // Dependencies & Storage state
+    // Dependencies & Storage & Multi-Drive & History state
     dependencies: [],
     storageData: null,
+    activeDrive: 'C:',
+    availableDrives: [],
+    historyData: null,
+    historyLoaded: false,
 
     // Pending modal action target: 'junk' | 'large' | 'single_large'
     pendingCleanTarget: 'junk',
@@ -260,6 +264,14 @@ function initEventListeners() {
 
     // Other Views Events
     document.getElementById('btn-refresh-storage').addEventListener('click', () => fetchStorageAnalyzer());
+    document.getElementById('disk-drive-select').addEventListener('change', (e) => {
+        onDriveChanged(e.target.value);
+    });
+    document.getElementById('storage-drive-select').addEventListener('change', (e) => {
+        onDriveChanged(e.target.value);
+    });
+    document.getElementById('btn-refresh-history').addEventListener('click', () => fetchCleaningHistory(true));
+    document.getElementById('btn-clear-history').addEventListener('click', () => clearCleaningHistory());
     document.getElementById('btn-drilldown-close').addEventListener('click', () => {
         document.getElementById('storage-drilldown-card').classList.add('hidden');
     });
@@ -286,6 +298,8 @@ function switchView(viewName) {
         fetchDuplicates();
     } else if (viewName === 'storage_analyzer' && !state.storageData) {
         fetchStorageAnalyzer();
+    } else if (viewName === 'history' && !state.historyLoaded) {
+        fetchCleaningHistory();
     } else if (viewName === 'project_cleaner' && state.dependencies.length === 0) {
         fetchProjectDependencies();
     } else if (viewName === 'system_tools') {
@@ -327,15 +341,47 @@ function syncIntelStripHighlight() {
     }
 }
 
-// Fetch Initial Disk Status
-async function fetchDiskStatus(showToastMsg = false) {
+// Fetch Disk Status (supports Multi-Drive)
+function populateDriveSelectors(drives) {
+    if (!Array.isArray(drives) || drives.length === 0) return;
+    state.availableDrives = drives;
+    const html = drives.map(d =>
+        `<option value="${escapeHtml(d.drive)}">${escapeHtml(d.drive)} (${escapeHtml(d.label || 'Drive')} &bull; Sisa ${d.free_gb} GB)</option>`
+    ).join('');
+    ['disk-drive-select', 'storage-drive-select'].forEach(id => {
+        const el = document.getElementById(id);
+        if (!el) return;
+        const curr = state.activeDrive || 'C:';
+        el.innerHTML = html;
+        if (drives.some(d => d.drive === curr)) {
+            el.value = curr;
+        }
+    });
+}
+
+function onDriveChanged(newDrive) {
+    if (!newDrive) return;
+    state.activeDrive = newDrive;
+    state.storageData = null;
+    fetchDiskStatus(false, newDrive);
+    if (state.activeView === 'storage_analyzer') {
+        document.getElementById('storage-drilldown-card').classList.add('hidden');
+        fetchStorageAnalyzer(newDrive);
+    }
+}
+
+async function fetchDiskStatus(showToastMsg = false, drive = state.activeDrive) {
     try {
-        const res = await fetch('/api/disk');
+        const targetDrive = drive || 'C:';
+        const res = await fetch(`/api/disk?drive=${encodeURIComponent(targetDrive)}`);
         const data = await res.json();
         if (data.status === 'success') {
+            if (Array.isArray(data.drives)) {
+                populateDriveSelectors(data.drives);
+            }
             updateDiskUI(data.disk, data.recycle_bin, data.is_admin);
             if (showToastMsg) {
-                showToast('Status kapasitas Disk C: berhasil diperbarui.', 'info');
+                showToast(`Status kapasitas Disk ${data.disk?.drive || targetDrive} berhasil diperbarui.`, 'info');
             }
         }
     } catch (err) {
@@ -348,6 +394,10 @@ function updateDiskUI(disk, rb, isAdmin) {
     state.disk = disk;
     state.recycleBin = rb;
     state.isAdmin = !!isAdmin;
+    const drv = disk.drive || 'C:';
+
+    const titleEl = document.getElementById('disk-card-title');
+    if (titleEl) titleEl.textContent = `Kapasitas Local Disk (${drv})`;
 
     const adminBadge = document.getElementById('admin-status-badge');
     const adminText = document.getElementById('admin-badge-text');
@@ -368,11 +418,11 @@ function updateDiskUI(disk, rb, isAdmin) {
     pill.className = `health-pill ${disk.status}`;
 
     if (disk.status === 'critical') {
-        pillText.innerHTML = `Disk C: Kritis &bull; Sisa ${disk.free_gb} GB`;
+        pillText.innerHTML = `Disk ${escapeHtml(drv)} Kritis &bull; Sisa ${disk.free_gb} GB`;
     } else if (disk.status === 'warning') {
-        pillText.innerHTML = `Disk C: Waspada &bull; Sisa ${disk.free_gb} GB`;
+        pillText.innerHTML = `Disk ${escapeHtml(drv)} Waspada &bull; Sisa ${disk.free_gb} GB`;
     } else {
-        pillText.innerHTML = `Disk C: Normal &bull; Sisa ${disk.free_gb} GB`;
+        pillText.innerHTML = `Disk ${escapeHtml(drv)} Normal &bull; Sisa ${disk.free_gb} GB`;
     }
 
     document.getElementById('disk-status-badge').className = `badge badge-${disk.status === 'normal' ? 'neutral' : 'danger'}`;
@@ -395,7 +445,7 @@ function updateDiskUI(disk, rb, isAdmin) {
     }
 }
 
-// Run Deep Scan (View 1)
+// Run Deep Scan (View 1) with Real-Time Background Progress Polling
 async function runScan() {
     if (state.isScanning) return;
     state.isScanning = true;
@@ -404,6 +454,13 @@ async function runScan() {
         switchView('junk_cleaner');
     }
 
+    const fillEl = document.getElementById('scan-progress-fill');
+    const pctEl = document.getElementById('scan-progress-pct');
+    const statusTextEl = document.getElementById('scanner-status-text');
+    if (fillEl) fillEl.style.width = '3%';
+    if (pctEl) pctEl.textContent = '0%';
+    if (statusTextEl) statusTextEl.textContent = 'Memulai telemetri Windows & menyiapkan daftar target...';
+
     document.getElementById('scanning-banner').classList.remove('hidden');
     document.getElementById('btn-scan-main').disabled = true;
     document.getElementById('scan-btn-label').textContent = 'Memindai...';
@@ -411,8 +468,44 @@ async function runScan() {
     document.getElementById('empty-state').classList.add('hidden');
 
     try {
-        const res = await fetch('/api/scan?include_large=false');
-        const data = await res.json();
+        let data = null;
+        try {
+            const startRes = await fetch('/api/scan/start', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ include_large: false }),
+            });
+            const startJson = await startRes.json();
+            if (startRes.ok && (startJson.status === 'started' || startJson.status === 'running')) {
+                while (true) {
+                    await new Promise(r => setTimeout(r, 220));
+                    const stRes = await fetch('/api/scan/status');
+                    const st = await stRes.json();
+                    const pct = st.progress_pct || 0;
+                    if (fillEl) fillEl.style.width = `${Math.max(4, pct)}%`;
+                    if (pctEl) pctEl.textContent = `${pct}%`;
+                    if (statusTextEl && st.current_target) {
+                        statusTextEl.textContent = st.total_targets > 0
+                            ? `Memindai (${st.scanned_count}/${st.total_targets}): ${st.current_target} • Terkumpul ${st.found_formatted || '0 B'}`
+                            : st.current_target;
+                    }
+                    if (st.status === 'completed' && st.result) {
+                        data = st.result;
+                        break;
+                    }
+                    if (st.status === 'error') {
+                        throw new Error(st.error || 'Pemindaian gagal.');
+                    }
+                }
+            }
+        } catch (asyncErr) {
+            console.warn('Async scan fallback:', asyncErr);
+        }
+
+        if (!data) {
+            const res = await fetch('/api/scan?include_large=false');
+            data = await res.json();
+        }
 
         state.categories = data.categories || {};
         state.safetyBreakdown = data.safety_breakdown || null;
@@ -1706,17 +1799,22 @@ async function fetchProjectDependencies() {
 // VIEW 5: Storage Analyzer (With Safety Labels)
 // =========================================================================
 
-async function fetchStorageAnalyzer() {
+async function fetchStorageAnalyzer(drive = state.activeDrive) {
+    const targetDrive = drive || 'C:';
     const rootContainer = document.getElementById('storage-root-list');
     const userContainer = document.getElementById('storage-user-list');
+    const userCard = document.getElementById('storage-user-card');
+    const rootTitle = document.getElementById('storage-root-title');
 
-    rootContainer.innerHTML = '<div class="loading-placeholder">Menganalisis alokasi folder root C:\\...</div>';
+    if (rootTitle) rootTitle.textContent = `Folder Utama di Root Drive ${targetDrive}\\`;
+    rootContainer.innerHTML = `<div class="loading-placeholder">Menganalisis alokasi folder root ${escapeHtml(targetDrive)}\\...</div>`;
     userContainer.innerHTML = '<div class="loading-placeholder">Menganalisis alokasi profil pengguna...</div>';
 
     try {
-        const res = await fetch('/api/storage-analyzer');
+        const res = await fetch(`/api/storage-analyzer?drive=${encodeURIComponent(targetDrive)}`);
         const data = await res.json();
         state.storageData = data;
+        const drvRes = data.drive || targetDrive;
 
         const renderList = (items, scale) => items.map(rf => `
             <div class="storage-bar-item clickable" data-path="${encodeURIComponent(rf.path)}" onclick="inspectStorageEncoded(this)" title="Klik untuk menelusuri isi sub-folder di dalam ${escapeHtml(rf.path)}">
@@ -1740,11 +1838,101 @@ async function fetchStorageAnalyzer() {
         `).join('') || '<div class="loading-placeholder">Tidak ada data folder.</div>';
 
         rootContainer.innerHTML = renderList(data.root_folders || [], 1.5);
-        userContainer.innerHTML = renderList(data.user_folders || [], 2.0);
-        showToast('Analisis alokasi kapasitas Disk C: dimuat. Klik folder mana saja untuk menelusuri isinya!', 'info');
+        const userItems = data.user_folders || [];
+        if (userCard) {
+            userCard.classList.toggle('hidden', userItems.length === 0);
+        }
+        if (userItems.length > 0) {
+            userContainer.innerHTML = renderList(userItems, 2.0);
+        }
+        showToast(`Analisis kapasitas Disk ${drvRes} dimuat. Klik folder mana saja untuk menelusuri isinya!`, 'info');
     } catch (err) {
         rootContainer.innerHTML = `<div class="loading-placeholder">Gagal menganalisis: ${escapeHtml(err.message)}</div>`;
         userContainer.innerHTML = `<div class="loading-placeholder">Gagal menganalisis.</div>`;
+    }
+}
+
+// =========================================================================
+// VIEW 5B: Riwayat Pembersihan (Persistent History Log)
+// =========================================================================
+
+async function fetchCleaningHistory(forceMsg = false) {
+    const wrap = document.getElementById('history-table-wrap');
+    wrap.innerHTML = '<div class="loading-placeholder">Memuat riwayat pembersihan...</div>';
+
+    try {
+        const res = await fetch('/api/history?limit=100');
+        const data = await res.json();
+        state.historyData = data;
+        state.historyLoaded = true;
+
+        document.getElementById('hist-stat-freed').textContent = data.lifetime_freed_formatted || '0 B';
+        document.getElementById('hist-stat-runs').textContent = (data.total_clean_runs || 0).toLocaleString();
+        document.getElementById('hist-stat-items').textContent = (data.total_items_deleted || 0).toLocaleString();
+        document.getElementById('hist-stat-modes').textContent = `${data.recycle_runs || 0} / ${data.permanent_runs || 0}`;
+        document.getElementById('hist-count-badge').textContent = `${data.total_entries || 0} Entri`;
+
+        const entries = data.entries || [];
+        if (entries.length === 0) {
+            wrap.innerHTML = '<div class="loading-placeholder">Belum ada pembersihan nyata yang tercatat. Catatan otomatis muncul setelah membersihkan cache, file duplikat, file besar, atau Recycle Bin.</div>';
+            return;
+        }
+
+        wrap.innerHTML = `
+            <table class="items-table">
+                <thead>
+                    <tr>
+                        <th style="width: 165px;">Waktu</th>
+                        <th>Aktivitas Pembersihan</th>
+                        <th style="width: 75px;">Drive</th>
+                        <th style="width: 135px;">Metode</th>
+                        <th style="width: 110px;">Item Dihapus</th>
+                        <th style="width: 165px;">Ruang Bebas (Disk)</th>
+                        <th style="width: 115px; text-align: right;">Dihasilkan</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    ${entries.map(e => `
+                        <tr>
+                            <td class="file-date-cell">${escapeHtml(e.date)}</td>
+                            <td>
+                                <div class="file-meta-name">${escapeHtml(e.detail || e.action)}</div>
+                                <div class="reason-subtext">Aksi: <code>${escapeHtml(e.action)}</code>${e.skipped_count ? ` &bull; Dilewati: ${e.skipped_count}` : ''}</div>
+                            </td>
+                            <td><span class="drive-pill drive-c">${escapeHtml(e.drive || 'C:')}</span></td>
+                            <td>
+                                <span class="source-badge ${e.delete_mode === 'recycle' ? 'uwp' : 'win32'}">
+                                    ${e.delete_mode === 'recycle' ? '♻️ Recycle Bin' : '⚡ Permanen'}
+                                </span>
+                            </td>
+                            <td class="file-date-cell">${(e.deleted_count || 0).toLocaleString()} item</td>
+                            <td class="file-date-cell">${e.free_before_gb || 0} GB &rarr; <strong>${e.free_after_gb || 0} GB</strong></td>
+                            <td class="file-size-cell" style="color: #6ee7b7;">+${escapeHtml(e.freed_formatted || '0 B')}</td>
+                        </tr>
+                    `).join('')}
+                </tbody>
+            </table>
+        `;
+        if (forceMsg) {
+            showToast(`Riwayat diperbarui (${entries.length} entri).`, 'info');
+        }
+    } catch (err) {
+        wrap.innerHTML = `<div class="loading-placeholder">Gagal memuat riwayat: ${escapeHtml(err.message)}</div>`;
+    }
+}
+
+async function clearCleaningHistory() {
+    if (!confirm('Hapus seluruh catatan riwayat pembersihan? (File di disk tidak terpengaruh.)')) return;
+    try {
+        const res = await fetch('/api/history/clear', { method: 'POST' });
+        const data = await res.json();
+        if (data.status === 'success') {
+            state.historyLoaded = false;
+            showToast('Riwayat pembersihan telah dikosongkan.', 'info');
+            fetchCleaningHistory(false);
+        }
+    } catch (err) {
+        showToast(`Gagal menghapus riwayat: ${err.message}`, 'error');
     }
 }
 
@@ -2056,6 +2244,7 @@ async function executeClean() {
                 showToast(toastMsg, 'success');
 
                 const rbInfo = data.new_recycle_bin || state.recycleBin;
+                state.historyLoaded = false;
                 if (data.new_disk_info) {
                     updateDiskUI(data.new_disk_info, rbInfo, state.isAdmin);
                 }
@@ -2099,6 +2288,7 @@ window.cleanSpecificCategory = async function(categoryId, minAgeDays = 0) {
         const data = await res.json();
 
         if (data.status === 'success') {
+            state.historyLoaded = false;
             showToast(`Berhasil dibersihkan: ${data.freed_formatted || '0 B'} (${data.deleted_count || 0} item).`, 'success');
             const rbInfo = data.new_recycle_bin || state.recycleBin;
             if (data.new_disk_info) updateDiskUI(data.new_disk_info, rbInfo, state.isAdmin);
@@ -2174,12 +2364,18 @@ window.openInExplorerEncoded = async function(btn) {
 };
 
 async function emptyRecycleBin() {
-    if (!confirm('Apakah Anda yakin ingin mengosongkan tempat sampah (Recycle Bin) Disk C?')) return;
-    showToast('Mengosongkan Recycle Bin...', 'info');
+    const drv = state.activeDrive || 'C:';
+    if (!confirm(`Apakah Anda yakin ingin mengosongkan tempat sampah (Recycle Bin) Disk ${drv}?`)) return;
+    showToast(`Mengosongkan Recycle Bin ${drv}...`, 'info');
     try {
-        const res = await fetch('/api/empty-recycle-bin', { method: 'POST' });
+        const res = await fetch('/api/empty-recycle-bin', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ drive: drv }),
+        });
         const data = await res.json();
         if (data.status === 'success') {
+            state.historyLoaded = false;
             showToast('Tempat sampah berhasil dikosongkan!', 'success');
             updateDiskUI(data.disk, data.recycle_bin, state.isAdmin);
         } else {

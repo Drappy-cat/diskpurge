@@ -5,7 +5,7 @@ import unittest
 from unittest.mock import patch
 
 from core.analyzer import UsageTelemetryEngine
-from core.cleaner import JunkScanner, StorageAnalyzer
+from core.cleaner import JunkScanner, StorageAnalyzer, get_disk_info, get_available_drives
 
 
 class TestJunkScannerSafetyAndCleaning(unittest.TestCase):
@@ -198,6 +198,32 @@ class TestJunkScannerSafetyAndCleaning(unittest.TestCase):
             )
             self.assertTrue(cat["subfolder_summary"])
             self.assertEqual(cat["subfolder_summary"][0]["size_bytes"], 3000)
+
+    def test_multi_drive_info_and_drive_root_protection(self):
+        drives = get_available_drives()
+        self.assertTrue(any(d["drive"] == "C:" for d in drives))
+        c_info = get_disk_info("c")
+        self.assertEqual(c_info["drive"], "C:")
+        self.assertGreater(c_info["total_gb"], 0)
+
+        allowed, reason = self.scanner._is_path_allowed_for_deletion("d:\\")
+        self.assertFalse(allowed)
+        self.assertIn("root drive", reason.lower())
+
+    def test_scan_all_invokes_progress_callback(self):
+        events = []
+
+        def _cb(done, total, label, found_bytes, found_files):
+            events.append((done, total, label))
+
+        with patch.object(self.scanner, "get_scan_targets", return_value={
+            "demo": {"name": "Demo Target", "category": "temp", "safety": "very_safe", "paths": []}
+        }):
+            res = self.scanner.scan_all(include_large_files=False, progress_callback=_cb)
+        self.assertEqual(res["status"], "success")
+        self.assertGreaterEqual(len(events), 2)
+        self.assertEqual(events[-1][0], 1)
+        self.assertEqual(events[-1][1], 1)
 
 
 if __name__ == "__main__":

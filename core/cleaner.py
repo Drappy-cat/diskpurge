@@ -8,11 +8,12 @@ import os
 import sys
 import heapq
 import shutil
+import string
 import time
 import subprocess
 import ctypes
 from ctypes import wintypes
-from typing import Dict, List, Any, Optional, Tuple
+from typing import Dict, List, Any, Optional, Tuple, Callable
 import concurrent.futures
 
 from core.analyzer import (
@@ -25,6 +26,7 @@ from core.analyzer import (
     _format_age,
 )
 from core.duplicates import DuplicateScanner
+from core.history import HistoryManager
 
 
 # Windows Recycle Bin API helper
@@ -57,10 +59,23 @@ def restart_as_admin() -> bool:
         return False
 
 
-def get_disk_c_info() -> Dict[str, Any]:
-    """Get total, used, free space on drive C: in bytes and GB."""
+def _normalize_drive_root(drive: Optional[str] = "C:\\") -> str:
+    """Normalize drive identifier ('C', 'c:', 'D:\\') into 'X:\\'."""
+    raw = str(drive or "C:\\").strip()
+    if not raw:
+        return "C:\\"
+    letter = raw[0].upper()
+    if letter not in string.ascii_uppercase:
+        return "C:\\"
+    return f"{letter}:\\"
+
+
+def get_disk_info(drive: str = "C:\\") -> Dict[str, Any]:
+    """Get total, used, free space for any Windows drive in bytes and GB."""
+    drive_root = _normalize_drive_root(drive)
+    drive_label = drive_root[:2]
     try:
-        total, used, free = shutil.disk_usage("C:\\")
+        total, used, free = shutil.disk_usage(drive_root)
         pct_used = (used / total) * 100 if total > 0 else 0
         status = "normal"
         if free < 3 * (1024**3):
@@ -69,7 +84,8 @@ def get_disk_c_info() -> Dict[str, Any]:
             status = "warning"
 
         return {
-            "drive": "C:",
+            "drive": drive_label,
+            "root": drive_root,
             "total_bytes": total,
             "used_bytes": used,
             "free_bytes": free,
@@ -82,7 +98,8 @@ def get_disk_c_info() -> Dict[str, Any]:
         }
     except Exception as e:
         return {
-            "drive": "C:",
+            "drive": drive_label,
+            "root": drive_root,
             "error": str(e),
             "total_gb": 0,
             "used_gb": 0,
@@ -93,14 +110,59 @@ def get_disk_c_info() -> Dict[str, Any]:
         }
 
 
-def get_recycle_bin_info() -> Dict[str, Any]:
-    """Query Windows Recycle Bin for C:\\"""
+def get_disk_c_info() -> Dict[str, Any]:
+    """Backward-compatible wrapper returning capacity stats for Local Disk (C:)."""
+    return get_disk_info("C:\\")
+
+
+def get_available_drives() -> List[Dict[str, Any]]:
+    """Enumerate available fixed Windows local drives (e.g. C:, D:, E:) with labels and usage stats."""
+    drives: List[Dict[str, Any]] = []
+    system_drive = os.environ.get("SystemDrive", "C:").upper().rstrip("\\")
+    try:
+        bitmask = ctypes.windll.kernel32.GetLogicalDrives()
+    except Exception:
+        bitmask = 0
+
+    candidates = [f"{string.ascii_uppercase[i]}:\\" for i in range(26) if bitmask & (1 << i)] if bitmask else ["C:\\"]
+    for root in candidates:
+        try:
+            # 3 == DRIVE_FIXED (skip optical/disconnected network drives)
+            dtype = ctypes.windll.kernel32.GetDriveTypeW(root)
+            if dtype != 3:
+                continue
+        except Exception:
+            if root != "C:\\":
+                continue
+
+        vol_buf = ctypes.create_unicode_buffer(128)
+        label = ""
+        try:
+            ctypes.windll.kernel32.GetVolumeInformationW(root, vol_buf, 128, None, None, None, None, 0)
+            label = vol_buf.value.strip()
+        except Exception:
+            pass
+
+        info = get_disk_info(root)
+        if info.get("status") == "unknown" and info.get("total_gb", 0) == 0:
+            continue
+        info["label"] = label or ("Local Disk" if info["drive"] == system_drive else "Data Drive")
+        info["is_system"] = (info["drive"] == system_drive)
+        drives.append(info)
+
+    return drives or [get_disk_info("C:\\")]
+
+
+def get_recycle_bin_info(drive: Optional[str] = "C:\\") -> Dict[str, Any]:
+    """Query Windows Recycle Bin for the given drive (default C:\\)."""
+    drive_root = _normalize_drive_root(drive) if drive else None
     try:
         rbinfo = SHQUERYRBINFO()
         rbinfo.cbSize = ctypes.sizeof(SHQUERYRBINFO)
-        res = ctypes.windll.shell32.SHQueryRecycleBinW("C:\\", ctypes.byref(rbinfo))
+        res = ctypes.windll.shell32.SHQueryRecycleBinW(drive_root, ctypes.byref(rbinfo))
         if res == 0:
             return {
+                "drive": (drive_root[:2] if drive_root else "ALL"),
                 "items": rbinfo.i64NumItems,
                 "size_bytes": rbinfo.i64Size,
                 "size_mb": round(rbinfo.i64Size / (1024**2), 2),
@@ -109,7 +171,7 @@ def get_recycle_bin_info() -> Dict[str, Any]:
             }
     except Exception:
         pass
-    return {"items": 0, "size_bytes": 0, "size_mb": 0, "size_gb": 0, "size_formatted": "0 B"}
+    return {"drive": (drive_root[:2] if drive_root else "ALL"), "items": 0, "size_bytes": 0, "size_mb": 0, "size_gb": 0, "size_formatted": "0 B"}
 
 
 class SHFILEOPSTRUCTW(ctypes.Structure):
@@ -156,14 +218,15 @@ def send_to_recycle_bin(path: str) -> Tuple[bool, str]:
         return False, str(e)
 
 
-def empty_recycle_bin(drive: str = "C:\\") -> bool:
-    """Empty Windows Recycle Bin without prompt or sound."""
+def empty_recycle_bin(drive: Optional[str] = "C:\\") -> bool:
+    """Empty Windows Recycle Bin without prompt or sound for the given drive."""
+    drive_root = _normalize_drive_root(drive) if drive else None
     try:
         SHERB_NOCONFIRMATION = 0x00000001
         SHERB_NOPROGRESSUI = 0x00000002
         SHERB_NOSOUND = 0x00000004
         flags = SHERB_NOCONFIRMATION | SHERB_NOPROGRESSUI | SHERB_NOSOUND
-        res = ctypes.windll.shell32.SHEmptyRecycleBinW(None, drive, flags)
+        res = ctypes.windll.shell32.SHEmptyRecycleBinW(None, drive_root, flags)
         return res == 0
     except Exception:
         return False
@@ -284,37 +347,57 @@ class WindowsSystemOptimizer:
 
 class StorageAnalyzer:
     """
-    Deep disk usage analyzer with Safety & Usage Activity classification.
+    Deep multi-drive disk usage analyzer with Safety & Usage Activity classification.
     Helps users immediately distinguish protected system folders from cleanable user/cache folders.
     """
-    @staticmethod
-    def analyze_c_drive() -> Dict[str, Any]:
-        disk = get_disk_c_info()
+    @classmethod
+    def analyze_drive(cls, drive: str = "C:\\") -> Dict[str, Any]:
+        drive_root = _normalize_drive_root(drive)
+        drive_label = drive_root[:2]
+        disk = get_disk_info(drive_root)
         total_used = disk.get("used_bytes", 1)
         user_profile = os.environ.get("USERPROFILE", "C:\\Users\\Default")
         now = time.time()
 
-        c_roots = [
-            ("Windows (Sistem Operasi)", r"C:\Windows", "do_not_delete", "Folder inti OS Windows. Jangan dihapus manual — gunakan DISM / Alat Sistem."),
-            ("Program Files (64-bit)", r"C:\Program Files", "do_not_delete", "Binary aplikasi 64-bit. Gunakan tab 'Software & Aplikasi' untuk uninstall resmi."),
-            ("Program Files (x86)", r"C:\Program Files (x86)", "do_not_delete", "Binary aplikasi 32-bit. Gunakan tab 'Software & Aplikasi' untuk uninstall resmi."),
-            ("ProgramData", r"C:\ProgramData", "caution", "Data bersama aplikasi (NVIDIA, Blackmagic, Package Cache). Hanya bersihkan subfolder cache."),
-            ("Users (Data Pengguna)", r"C:\Users", "caution", "Berisi profil, dokumen pribadi, dan AppData cache pengguna."),
-            ("Laragon / Web Server", r"C:\laragon", "caution", "Server lokal & proyek web. Periksa proyek lama sebelum hapus."),
-            ("Xbox & Games", r"C:\XboxGames", "caution", "Instalasi game Microsoft Store / Xbox."),
-        ]
+        if drive_label == "C:":
+            c_roots = [
+                ("Windows (Sistem Operasi)", r"C:\Windows", "do_not_delete", "Folder inti OS Windows. Jangan dihapus manual — gunakan DISM / Alat Sistem."),
+                ("Program Files (64-bit)", r"C:\Program Files", "do_not_delete", "Binary aplikasi 64-bit. Gunakan tab 'Software & Aplikasi' untuk uninstall resmi."),
+                ("Program Files (x86)", r"C:\Program Files (x86)", "do_not_delete", "Binary aplikasi 32-bit. Gunakan tab 'Software & Aplikasi' untuk uninstall resmi."),
+                ("ProgramData", r"C:\ProgramData", "caution", "Data bersama aplikasi (NVIDIA, Blackmagic, Package Cache). Hanya bersihkan subfolder cache."),
+                ("Users (Data Pengguna)", r"C:\Users", "caution", "Berisi profil, dokumen pribadi, dan AppData cache pengguna."),
+                ("Laragon / Web Server", r"C:\laragon", "caution", "Server lokal & proyek web. Periksa proyek lama sebelum hapus."),
+                ("Xbox & Games", r"C:\XboxGames", "caution", "Instalasi game Microsoft Store / Xbox."),
+            ]
 
-        user_folders = [
-            ("AppData Local (Cache & Data)", os.path.join(user_profile, "AppData", "Local"), "safe", "Banyak menyimpan cache aplikasi, npm, pip, browser. Aman dibersihkan via tab Sampah & Cache."),
-            ("AppData Roaming", os.path.join(user_profile, "AppData", "Roaming"), "caution", "Menyimpan pengaturan aplikasi dan sebagian cache (VS Code, Discord, Canva)."),
-            (".gradle (Android/Java Cache)", os.path.join(user_profile, ".gradle"), "safe", "Cache kompilasi Gradle. Aman dibersihkan, akan diunduh ulang saat build."),
-            (".cargo & .rustup (Rust)", os.path.join(user_profile, ".rustup"), "caution", "Toolchain Rust. Cache registry Cargo aman dihapus, tetapi toolchain perlu diunduh ulang."),
-            ("Downloads (Unduhan)", os.path.join(user_profile, "Downloads"), "caution", "Sering menumpuk installer lama (.exe/.iso) dan arsip ZIP. Cek di tab File Raksasa."),
-            ("Videos (Video)", os.path.join(user_profile, "Videos"), "caution", "File video/rekaman layar berukuran besar. Pertimbangkan pindah ke Drive D:/E:."),
-            ("Documents (Dokumen)", os.path.join(user_profile, "Documents"), "risky", "Dokumen pribadi & folder proyek. Periksa dengan teliti sebelum menghapus."),
-            ("Desktop (Layar Utama)", os.path.join(user_profile, "Desktop"), "risky", "File aktif di layar utama."),
-            ("Pictures (Gambar)", os.path.join(user_profile, "Pictures"), "risky", "Foto dan tangkapan layar pribadi."),
-        ]
+            user_folders = [
+                ("AppData Local (Cache & Data)", os.path.join(user_profile, "AppData", "Local"), "safe", "Banyak menyimpan cache aplikasi, npm, pip, browser. Aman dibersihkan via tab Sampah & Cache."),
+                ("AppData Roaming", os.path.join(user_profile, "AppData", "Roaming"), "caution", "Menyimpan pengaturan aplikasi dan sebagian cache (VS Code, Discord, Canva)."),
+                (".gradle (Android/Java Cache)", os.path.join(user_profile, ".gradle"), "safe", "Cache kompilasi Gradle. Aman dibersihkan, akan diunduh ulang saat build."),
+                (".cargo & .rustup (Rust)", os.path.join(user_profile, ".rustup"), "caution", "Toolchain Rust. Cache registry Cargo aman dihapus, tetapi toolchain perlu diunduh ulang."),
+                ("Downloads (Unduhan)", os.path.join(user_profile, "Downloads"), "caution", "Sering menumpuk installer lama (.exe/.iso) dan arsip ZIP. Cek di tab File Raksasa."),
+                ("Videos (Video)", os.path.join(user_profile, "Videos"), "caution", "File video/rekaman layar berukuran besar. Pertimbangkan pindah ke Drive D:/E:."),
+                ("Documents (Dokumen)", os.path.join(user_profile, "Documents"), "risky", "Dokumen pribadi & folder proyek. Periksa dengan teliti sebelum menghapus."),
+                ("Desktop (Layar Utama)", os.path.join(user_profile, "Desktop"), "risky", "File aktif di layar utama."),
+                ("Pictures (Gambar)", os.path.join(user_profile, "Pictures"), "risky", "Foto dan tangkapan layar pribadi."),
+            ]
+        else:
+            c_roots = []
+            user_folders = []
+            if os.path.isdir(drive_root):
+                try:
+                    with os.scandir(drive_root) as it:
+                        for e in it:
+                            if not e.is_dir(follow_symlinks=False):
+                                continue
+                            if e.name.lower() in ("$recycle.bin", "system volume information", "recovery", "msocache"):
+                                continue
+                            safety, desc = cls._classify_folder_safety(e.path, is_dir=True)
+                            c_roots.append((e.name, e.path, safety, desc))
+                except OSError:
+                    pass
+            # Group notable top directories or cache-named subdirs for secondary panel consistency
+            c_roots = c_roots[:24]
 
         def _scan_dir_stats(entry_tuple: Tuple[str, str, str, str]) -> Optional[Dict[str, Any]]:
             label, path, safety, desc = entry_tuple
@@ -381,10 +464,17 @@ class StorageAnalyzer:
 
         return {
             "status": "success",
+            "drive": drive_label,
+            "is_system_drive": (drive_label == "C:"),
             "disk": disk,
             "root_folders": root_items,
             "user_folders": user_items
         }
+
+    @classmethod
+    def analyze_c_drive(cls) -> Dict[str, Any]:
+        """Backward-compatible wrapper analyzing Local Disk (C:)."""
+        return cls.analyze_drive("C:\\")
 
     @staticmethod
     def _classify_folder_safety(full_path: str, is_dir: bool = True) -> Tuple[str, str]:
@@ -1668,14 +1758,29 @@ class JunkScanner:
             "truncated": total_found > len(large_files)
         }
 
-    def scan_all(self, include_large_files: bool = True, min_large_mb: int = 100) -> Dict[str, Any]:
+    def scan_all(
+        self,
+        include_large_files: bool = True,
+        min_large_mb: int = 100,
+        progress_callback: Optional[Callable[[int, int, str, int, int], None]] = None,
+    ) -> Dict[str, Any]:
         """
         Perform high-speed multi-threaded scan across all categories with
         real Windows Usage Telemetry + 5-tier Safety Classification summaries.
+        Optional `progress_callback(completed, total, current_target, found_bytes, found_files)`
+        enables live UI progress updates.
         """
         start_time = time.time()
         self.telemetry.refresh(force=True)
         targets = self.get_scan_targets()
+        total_targets = len(targets)
+        completed_targets = 0
+        if progress_callback:
+            try:
+                progress_callback(0, total_targets, "Memuat target & telemetri Windows...", 0, 0)
+            except Exception:
+                pass
+
         category_results = {}
         total_junk_bytes = 0
         total_junk_files = 0
@@ -1701,6 +1806,8 @@ class JunkScanner:
             }
             for future in concurrent.futures.as_completed(future_to_tid):
                 tid = future_to_tid[future]
+                completed_targets += 1
+                target_label = targets[tid].get("name", tid)
                 try:
                     res = future.result()
                     if res["total_files"] > 0:
@@ -1721,6 +1828,11 @@ class JunkScanner:
                             usage_breakdown[u_key]["categories"] += 1
                 except Exception:
                     pass
+                if progress_callback:
+                    try:
+                        progress_callback(completed_targets, total_targets, target_label, total_junk_bytes, total_junk_files)
+                    except Exception:
+                        pass
 
         # Add Recycle Bin info
         rb = get_recycle_bin_info()
@@ -1837,6 +1949,9 @@ class JunkScanner:
             os.path.normpath(self.local_appdata).lower(),
             os.path.normpath(self.appdata).lower(),
         }
+        # Block any drive root (e.g., C:\, D:\, E:)
+        if len(norm_p) <= 3 and len(norm_p) >= 2 and norm_p[1] == ":":
+            return False, "DILARANG menghapus root drive secara langsung."
         if norm_p in hard_blocked_exact:
             return False, "DILARANG menghapus folder root/utama sistem atau profil."
 

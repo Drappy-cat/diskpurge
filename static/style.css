@@ -2253,3 +2253,41 @@ body {
     white-space: nowrap;
     margin-top: 2px;
 }
+
+/* ==========================================================================
+   v3.6 Scan Progress Bar & Multi-Drive Compact Controls
+   ========================================================================== */
+
+.scan-progress-track {
+    width: 100%;
+    height: 7px;
+    margin: 7px 0;
+    border-radius: 999px;
+    background: rgba(15, 23, 42, 0.9);
+    border: 1px solid rgba(56, 189, 248, 0.25);
+    overflow: hidden;
+}
+
+.scan-progress-fill {
+    height: 100%;
+    border-radius: 999px;
+    background: linear-gradient(90deg, #06b6d4, #8b5cf6, #10b981);
+    transition: width 0.2s ease-out;
+}
+
+.scan-progress-pct {
+    font-family: var(--font-mono);
+    font-size: 12px;
+    font-weight: 700;
+    color: #67e8f9;
+    background: rgba(6, 182, 212, 0.14);
+    border: 1px solid rgba(6, 182, 212, 0.35);
+    padding: 2px 8px;
+    border-radius: 999px;
+}
+
+.compact-select {
+    padding: 4px 10px;
+    font-size: 12px;
+    min-width: 96px;
+}

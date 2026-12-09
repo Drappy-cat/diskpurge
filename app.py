@@ -24,7 +24,10 @@ from core.cleaner import (
     SoftwareAnalyzer,
     StartupAnalyzer,
     DuplicateScanner,
+    HistoryManager,
+    get_disk_info,
     get_disk_c_info,
+    get_available_drives,
     get_recycle_bin_info,
     empty_recycle_bin,
     is_admin,
@@ -35,6 +38,91 @@ from core.cleaner import (
 )
 
 scanner = JunkScanner()
+history_manager = HistoryManager()
+
+_scan_lock = threading.Lock()
+_scan_job_state = {
+    "job_id": 0,
+    "status": "idle",  # idle | running | completed | error
+    "progress_pct": 0,
+    "scanned_count": 0,
+    "total_targets": 0,
+    "current_target": "",
+    "found_bytes": 0,
+    "found_formatted": "0 B",
+    "found_files": 0,
+    "result": None,
+    "error": "",
+    "started_at": 0.0,
+}
+
+
+def _get_scan_status_snapshot():
+    with _scan_lock:
+        return dict(_scan_job_state)
+
+
+def _start_async_scan(inc_large: bool = False, min_large: int = 100):
+    with _scan_lock:
+        if _scan_job_state["status"] == "running":
+            snap = dict(_scan_job_state)
+            snap["result"] = None
+            return snap
+
+        job_id = _scan_job_state["job_id"] + 1
+        _scan_job_state.update({
+            "job_id": job_id,
+            "status": "running",
+            "progress_pct": 2,
+            "scanned_count": 0,
+            "total_targets": 0,
+            "current_target": "Memulai pemindaian...",
+            "found_bytes": 0,
+            "found_formatted": "0 B",
+            "found_files": 0,
+            "result": None,
+            "error": "",
+            "started_at": time.time(),
+        })
+        snap = dict(_scan_job_state)
+
+    def _worker():
+        def _on_progress(done: int, total: int, label: str, bytes_so_far: int, files_so_far: int):
+            pct = int(round((done / total) * 100)) if total > 0 else 5
+            with _scan_lock:
+                if _scan_job_state["job_id"] != job_id:
+                    return
+                _scan_job_state["scanned_count"] = done
+                _scan_job_state["total_targets"] = total
+                _scan_job_state["progress_pct"] = max(2, min(99 if done < total else 100, pct))
+                _scan_job_state["current_target"] = label
+                _scan_job_state["found_bytes"] = bytes_so_far
+                _scan_job_state["found_formatted"] = JunkScanner.format_size(bytes_so_far)
+                _scan_job_state["found_files"] = files_so_far
+
+        try:
+            res = scanner.scan_all(
+                include_large_files=inc_large,
+                min_large_mb=min_large,
+                progress_callback=_on_progress,
+            )
+            with _scan_lock:
+                if _scan_job_state["job_id"] == job_id:
+                    _scan_job_state["status"] = "completed"
+                    _scan_job_state["progress_pct"] = 100
+                    _scan_job_state["current_target"] = "Selesai"
+                    _scan_job_state["found_bytes"] = res.get("total_junk_bytes", 0)
+                    _scan_job_state["found_formatted"] = res.get("total_junk_formatted", "0 B")
+                    _scan_job_state["found_files"] = res.get("total_junk_files", 0)
+                    _scan_job_state["result"] = res
+        except Exception as exc:
+            with _scan_lock:
+                if _scan_job_state["job_id"] == job_id:
+                    _scan_job_state["status"] = "error"
+                    _scan_job_state["error"] = str(exc)
+
+    threading.Thread(target=_worker, daemon=True).start()
+    return snap
 
 class CleanerHTTPHandler(BaseHTTPRequestHandler):
     def send_json(self, data, status_code=200, is_head=False):
@@ -67,17 +155,35 @@ class CleanerHTTPHandler(BaseHTTPRequestHandler):
         path = parsed.path
         query = urllib.parse.parse_qs(parsed.query)
 
-        # API: Disk Status
+        # API: Available Fixed Drives
+        if path == "/api/drives":
+            self.send_json({"status": "success", "drives": get_available_drives()}, is_head=is_head)
+            return
+
+        # API: Disk Status (supports ?drive=C: / D: etc.)
         if path == "/api/disk":
-            disk = get_disk_c_info()
-            rb = get_recycle_bin_info()
-            self.send_json({"status": "success", "disk": disk, "recycle_bin": rb, "is_admin": is_admin()}, is_head=is_head)
+            drive_q = query.get("drive", ["C:"])[0]
+            disk = get_disk_info(drive_q)
+            rb = get_recycle_bin_info(drive_q)
+            self.send_json({
+                "status": "success",
+                "disk": disk,
+                "recycle_bin": rb,
+                "drives": get_available_drives(),
+                "is_admin": is_admin()
+            }, is_head=is_head)
             return
 
         # API: Recycle Bin Info
         if path == "/api/recycle-bin":
-            rb = get_recycle_bin_info()
+            drive_q = query.get("drive", ["C:"])[0]
+            rb = get_recycle_bin_info(drive_q)
             self.send_json({"status": "success", "recycle_bin": rb}, is_head=is_head)
+            return
+
+        # API: Async Scan Status Polling
+        if path == "/api/scan/status":
+            self.send_json({"status": "success", **_get_scan_status_snapshot()}, is_head=is_head)
             return
 
         # API: Full Scan
@@ -138,10 +244,20 @@ class CleanerHTTPHandler(BaseHTTPRequestHandler):
             self.send_json(res, is_head=is_head)
             return
 
-        # API: Storage Tree Analyzer
+        # API: Storage Tree Analyzer (supports multi-drive ?drive=D:)
         if path == "/api/storage-analyzer":
-            res = StorageAnalyzer.analyze_c_drive()
+            drive_q = query.get("drive", ["C:"])[0]
+            res = StorageAnalyzer.analyze_drive(drive_q) if drive_q else StorageAnalyzer.analyze_c_drive()
             self.send_json(res, is_head=is_head)
+            return
+
+        # API: Cleaning History Log
+        if path == "/api/history":
+            try:
+                limit = int(query.get("limit", ["100"])[0])
+            except ValueError:
+                limit = 100
+            self.send_json(history_manager.get_history(limit=limit), is_head=is_head)
             return
 
         # API: Interactive Drill-Down Folder Inspector
@@ -163,7 +279,7 @@ class CleanerHTTPHandler(BaseHTTPRequestHandler):
 
         # API: Health Check
         if path == "/api/ping":
-            self.send_json({"status": "pong", "version": "3.5.0", "is_admin": is_admin()}, is_head=is_head)
+            self.send_json({"status": "pong", "version": "3.6.0", "is_admin": is_admin()}, is_head=is_head)
             return
 
         # Static files serving
@@ -221,11 +337,37 @@ class CleanerHTTPHandler(BaseHTTPRequestHandler):
         except Exception:
             payload = {}
 
-        # API: Empty Recycle Bin
+        # API: Start Async Background Scan (with real-time progress tracking)
+        if path == "/api/scan/start":
+            inc_large = bool(payload.get("include_large", False))
+            try:
+                min_large = int(payload.get("min_large", 100) or 100)
+            except (TypeError, ValueError):
+                min_large = 100
+            snap = _start_async_scan(inc_large=inc_large, min_large=min_large)
+            self.send_json({"status": "started", **snap})
+            return
+
+        # API: Empty Recycle Bin (supports multi-drive & records cleaning history)
         if path == "/api/empty-recycle-bin":
-            success = empty_recycle_bin("C:\\")
-            rb = get_recycle_bin_info()
-            disk = get_disk_c_info()
+            drive_p = str(payload.get("drive", "C:") or "C:")
+            rb_before = get_recycle_bin_info(drive_p)
+            disk_before = get_disk_info(drive_p)
+            success = empty_recycle_bin(drive_p)
+            rb = get_recycle_bin_info(drive_p)
+            disk = get_disk_info(drive_p)
+            if success and rb_before.get("size_bytes", 0) > 0:
+                history_manager.record_event(
+                    action="empty_recycle_bin",
+                    freed_bytes=rb_before.get("size_bytes", 0),
+                    deleted_count=rb_before.get("items", 0),
+                    skipped_count=0,
+                    delete_mode="permanent",
+                    drive=disk.get("drive", drive_p),
+                    detail=f"Kosongkan Recycle Bin {disk.get('drive', 'C:')}",
+                    free_before_gb=disk_before.get("free_gb", 0.0),
+                    free_after_gb=disk.get("free_gb", 0.0),
+                )
             self.send_json({
                 "status": "success" if success else "failed",
                 "message": "Tempat sampah (Recycle Bin) telah dikosongkan." if success else "Gagal mengosongkan recycle bin.",
@@ -234,7 +376,7 @@ class CleanerHTTPHandler(BaseHTTPRequestHandler):
             })
             return
 
-        # API: Delete Selected Items (supports permanent delete or safe Recycle Bin move)
+        # API: Delete Selected Items (supports permanent delete or safe Recycle Bin move + history)
         if path == "/api/delete-items":
             paths = payload.get("paths", [])
             dry_run = bool(payload.get("dry_run", False))
@@ -243,11 +385,28 @@ class CleanerHTTPHandler(BaseHTTPRequestHandler):
                 self.send_json({"status": "error", "message": "Daftar file kosong."}, status_code=400)
                 return
 
+            first_drive = "C:"
+            if isinstance(paths[0], str) and len(paths[0]) >= 2 and paths[0][1] == ":":
+                first_drive = f"{paths[0][0].upper()}:"
+            disk_before = get_disk_info(first_drive) if not dry_run else {}
             res = scanner.delete_items(paths, dry_run=dry_run, move_to_recycle=move_to_recycle)
+            if not dry_run and res.get("status") == "success" and res.get("deleted_count", 0) > 0:
+                disk_after = res.get("new_disk_info") if first_drive == "C:" else get_disk_info(first_drive)
+                history_manager.record_event(
+                    action="clean_items",
+                    freed_bytes=res.get("freed_bytes", 0),
+                    deleted_count=res.get("deleted_count", 0),
+                    skipped_count=res.get("skipped_count", 0),
+                    delete_mode=("recycle" if move_to_recycle else "permanent"),
+                    drive=first_drive,
+                    detail=f"Hapus {res.get('deleted_count', 0)} item terpilih",
+                    free_before_gb=disk_before.get("free_gb", 0.0),
+                    free_after_gb=(disk_after or {}).get("free_gb", 0.0),
+                )
             self.send_json(res)
             return
 
-        # API: Delete entire Category (supports min_age_days & move_to_recycle)
+        # API: Delete entire Category (supports min_age_days & move_to_recycle + history)
         if path == "/api/delete-category":
             category_id = payload.get("category_id", "")
             dry_run = bool(payload.get("dry_run", False))
@@ -260,13 +419,33 @@ class CleanerHTTPHandler(BaseHTTPRequestHandler):
                 self.send_json({"status": "error", "message": "Category ID harus ditentukan."}, status_code=400)
                 return
 
+            disk_before = get_disk_info("C:") if not dry_run else {}
             res = scanner.delete_category(
                 category_id,
                 dry_run=dry_run,
                 min_age_days=min_age_days,
                 move_to_recycle=move_to_recycle,
             )
+            if not dry_run and res.get("status") == "success" and res.get("deleted_count", 0) > 0:
+                disk_after = res.get("new_disk_info") or {}
+                age_txt = f" (>{min_age_days}hr)" if min_age_days > 0 else ""
+                history_manager.record_event(
+                    action="clean_category",
+                    freed_bytes=res.get("freed_bytes", 0),
+                    deleted_count=res.get("deleted_count", 0),
+                    skipped_count=res.get("skipped_count", 0),
+                    delete_mode=("recycle" if move_to_recycle else "permanent"),
+                    drive="C:",
+                    detail=f"Bersihkan kategori {category_id}{age_txt}",
+                    free_before_gb=disk_before.get("free_gb", 0.0),
+                    free_after_gb=disk_after.get("free_gb", 0.0),
+                )
             self.send_json(res)
+            return
+
+        # API: Clear Cleaning History Log
+        if path == "/api/history/clear":
+            self.send_json(history_manager.clear_history())
             return
 
         # API: Open Windows Apps & Features Settings for safe official software uninstall

@@ -21,7 +21,7 @@
                     </svg>
                 </div>
                 <div>
-                    <div class="brand-title">DiskPurge <span class="accent-text">C:</span> <span class="version-pill">v3.5 Smart</span></div>
+                    <div class="brand-title">DiskPurge <span class="accent-text">C:</span> <span class="version-pill">v3.6 Smart</span></div>
                     <div class="brand-subtitle">Pemilah Keamanan Multi-Tier, Deteksi Frekuensi Pemakaian &amp; Optimizer Disk C:</div>
                 </div>
             </div>
@@ -84,7 +84,11 @@
             </button>
             <button class="nav-mode-btn" data-view="storage_analyzer">
                 <span class="mode-icon">🌳</span>
-                <span class="mode-label">Alokasi Disk C:</span>
+                <span class="mode-label">Alokasi Multi-Drive</span>
+            </button>
+            <button class="nav-mode-btn" data-view="history">
+                <span class="mode-icon">📜</span>
+                <span class="mode-label">Riwayat</span>
             </button>
             <button class="nav-mode-btn" data-view="system_tools">
                 <span class="mode-icon">🛡️</span>
@@ -107,9 +111,14 @@
                                 <line x1="6" y1="6" x2="6.01" y2="6"></line>
                                 <line x1="6" y1="18" x2="6.01" y2="18"></line>
                             </svg>
-                            <span>Kapasitas Local Disk (C:)</span>
+                            <span id="disk-card-title">Kapasitas Local Disk (C:)</span>
                         </div>
-                        <span id="disk-status-badge" class="badge badge-danger">Kritis</span>
+                        <div style="display: flex; align-items: center; gap: 8px;">
+                            <select id="disk-drive-select" class="custom-select compact-select" title="Pilih drive untuk dipantau">
+                                <option value="C:">Drive C:</option>
+                            </select>
+                            <span id="disk-status-badge" class="badge badge-danger">Kritis</span>
+                        </div>
                     </div>
 
                     <div class="disk-meter-container">
@@ -237,8 +246,14 @@
                 <div class="scanner-anim-box">
                     <div class="radar-spinner"></div>
                 </div>
-                <div class="scanner-text-box">
-                    <div class="scanner-title">Sedang Menjalankan Deep Scan &amp; Analisis Telemetri Pemakaian Windows...</div>
+                <div class="scanner-text-box" style="flex: 1;">
+                    <div style="display: flex; justify-content: space-between; align-items: center; gap: 10px;">
+                        <div class="scanner-title">Sedang Menjalankan Deep Scan &amp; Analisis Telemetri Pemakaian Windows...</div>
+                        <span id="scan-progress-pct" class="scan-progress-pct">0%</span>
+                    </div>
+                    <div class="scan-progress-track">
+                        <div id="scan-progress-fill" class="scan-progress-fill" style="width: 4%;"></div>
+                    </div>
                     <div id="scanner-status-text" class="scanner-desc">Memilah keamanan file, mengecek aktivitas software (UserAssist / AppSwitched), dan menghitung file lama...</div>
                 </div>
             </div>
@@ -820,21 +835,29 @@
         </div>
 
         <!-- ================================================================= -->
-        <!-- VIEW 5: Analisis Kapasitas Disk C: (Storage Analyzer)              -->
+        <!-- VIEW 5: Analisis Kapasitas Multi-Drive (Storage Analyzer)          -->
         <!-- ================================================================= -->
         <div id="view-storage_analyzer" class="view-panel">
             <div class="panel-header-box">
                 <div>
-                    <h2 class="panel-title">🌳 Analisis Alokasi Ruang Disk C: (Dengan Label Keamanan)</h2>
-                    <p class="panel-subtitle">Ketahui persis folder mana yang memakan ruang terbesar, mana yang aman dibersihkan, dan mana yang dilindungi Windows.</p>
+                    <h2 class="panel-title">🌳 Analisis Alokasi Ruang Multi-Drive (Dengan Label Keamanan)</h2>
+                    <p class="panel-subtitle">Pilih drive mana pun (<code>C:</code>, <code>D:</code>, <code>E:</code>) untuk melihat folder terbesar dan menelusuri isinya lebih dalam.</p>
                 </div>
-                <button id="btn-refresh-storage" class="btn btn-secondary btn-sm">
-                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" class="btn-icon">
-                        <polyline points="23 4 23 10 17 10"></polyline>
-                        <path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"></path>
-                    </svg>
-                    <span>Analisis Ulang</span>
-                </button>
+                <div class="large-filter-controls">
+                    <div class="sort-control-group">
+                        <span class="control-label">💾 Drive:</span>
+                        <select id="storage-drive-select" class="custom-select">
+                            <option value="C:">Drive C:</option>
+                        </select>
+                    </div>
+                    <button id="btn-refresh-storage" class="btn btn-secondary btn-sm">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" class="btn-icon">
+                            <polyline points="23 4 23 10 17 10"></polyline>
+                            <path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"></path>
+                        </svg>
+                        <span>Analisis Ulang</span>
+                    </button>
+                </div>
             </div>
 
             <div class="storage-grids">
@@ -842,15 +865,15 @@
                     <div class="card-header">
                         <div class="card-title-wrap">
                             <span class="card-icon cyan">📁</span>
-                            <span>Folder Utama di Root Drive C:\</span>
+                            <span id="storage-root-title">Folder Utama di Root Drive C:\</span>
                         </div>
                     </div>
                     <div id="storage-root-list" class="storage-bar-list">
-                        <div class="loading-placeholder">Memuat analisis folder root C:\...</div>
+                        <div class="loading-placeholder">Memuat analisis folder root...</div>
                     </div>
                 </div>
 
-                <div class="card storage-card">
+                <div id="storage-user-card" class="card storage-card">
                     <div class="card-header">
                         <div class="card-title-wrap">
                             <span class="card-icon violet">👤</span>
@@ -877,6 +900,61 @@
                     </div>
                 </div>
                 <div id="drilldown-list" class="storage-bar-list"></div>
+            </div>
+        </div>
+
+        <!-- ================================================================= -->
+        <!-- VIEW 5B: Riwayat Pembersihan (Persistent Cleaning History Log)    -->
+        <!-- ================================================================= -->
+        <div id="view-history" class="view-panel">
+            <div class="panel-header-box">
+                <div>
+                    <h2 class="panel-title">📜 Riwayat Pembersihan &amp; Total Ruang Yang Berhasil Diselamatkan</h2>
+                    <p class="panel-subtitle">Catatan permanen setiap pembersihan nyata (non-simulasi), mode penghapusan (Recycle Bin vs Permanen), dan perubahan ruang disk.</p>
+                </div>
+                <div class="large-filter-controls">
+                    <button id="btn-refresh-history" class="btn btn-secondary btn-sm">
+                        🔄 Muat Ulang
+                    </button>
+                    <button id="btn-clear-history" class="btn btn-outline-danger btn-sm">
+                        🗑️ Kosongkan Riwayat
+                    </button>
+                </div>
+            </div>
+
+            <section class="software-kpi-grid">
+                <div class="kpi-mini-card safe">
+                    <div class="kpi-mini-label">💾 Total Ruang Diselamatkan</div>
+                    <div id="hist-stat-freed" class="kpi-mini-val">0 B</div>
+                    <div class="kpi-mini-sub">Akumulasi pembersihan real</div>
+                </div>
+                <div class="kpi-mini-card">
+                    <div class="kpi-mini-label">🧹 Jumlah Pembersihan</div>
+                    <div id="hist-stat-runs" class="kpi-mini-val">0</div>
+                    <div class="kpi-mini-sub">Total sesi eksekusi</div>
+                </div>
+                <div class="kpi-mini-card dormant">
+                    <div class="kpi-mini-label">📄 Item Dihapus</div>
+                    <div id="hist-stat-items" class="kpi-mini-val">0</div>
+                    <div class="kpi-mini-sub">File/folder dibersihkan</div>
+                </div>
+                <div class="kpi-mini-card protected">
+                    <div class="kpi-mini-label">♻️ Mode Recycle vs Permanen</div>
+                    <div id="hist-stat-modes" class="kpi-mini-val">0 / 0</div>
+                    <div class="kpi-mini-sub">Recycle Bin vs Permanen</div>
+                </div>
+            </section>
+
+            <div class="card">
+                <div class="card-header">
+                    <div class="card-title-wrap">
+                        <span>Log Aktivitas Pembersihan Terkini</span>
+                    </div>
+                    <span id="hist-count-badge" class="badge badge-neutral">0 Entri</span>
+                </div>
+                <div id="history-table-wrap" class="cat-items-wrapper expanded" style="max-height: 580px;">
+                    <div class="loading-placeholder">Belum ada riwayat pembersihan yang tercatat.</div>
+                </div>
             </div>
         </div>
 

@@ -1,9 +1,12 @@
 import io
 import json
+import os
+import tempfile
 import unittest
 from unittest.mock import patch
 
 import app
+from core.history import HistoryManager
 
 
 class _DummySocket:
@@ -48,7 +51,7 @@ class TestHTTPAPI(unittest.TestCase):
         self.assertEqual(code, 200)
         payload = json.loads(body)
         self.assertEqual(payload["status"], "pong")
-        self.assertEqual(payload["version"], "3.5.0")
+        self.assertEqual(payload["version"], "3.6.0")
 
         code, body = _invoke_handler("GET", "/api/disk")
         self.assertEqual(code, 200)
@@ -93,15 +96,29 @@ class TestHTTPAPI(unittest.TestCase):
         mocked.assert_called_once_with("npm_cache", dry_run=True, min_age_days=30, move_to_recycle=False)
 
     def test_delete_items_forwards_move_to_recycle(self):
-        with patch.object(app.scanner, "delete_items", return_value={"status": "success", "delete_mode": "recycle"}) as mocked:
-            code, body = _invoke_handler(
-                "POST",
-                "/api/delete-items",
-                {"paths": [r"C:\Temp\demo.tmp"], "dry_run": False, "move_to_recycle": True},
-            )
-        self.assertEqual(code, 200)
-        self.assertEqual(json.loads(body)["delete_mode"], "recycle")
-        mocked.assert_called_once_with([r"C:\Temp\demo.tmp"], dry_run=False, move_to_recycle=True)
+        with tempfile.TemporaryDirectory() as tmpdir:
+            tmp_hist = HistoryManager(history_file=os.path.join(tmpdir, "hist.json"))
+            mock_ret = {
+                "status": "success",
+                "delete_mode": "recycle",
+                "deleted_count": 1,
+                "skipped_count": 0,
+                "freed_bytes": 4096,
+            }
+            with patch("app.history_manager", tmp_hist), patch.object(
+                app.scanner, "delete_items", return_value=mock_ret
+            ) as mocked:
+                code, body = _invoke_handler(
+                    "POST",
+                    "/api/delete-items",
+                    {"paths": [r"C:\Temp\demo.tmp"], "dry_run": False, "move_to_recycle": True},
+                )
+            self.assertEqual(code, 200)
+            self.assertEqual(json.loads(body)["delete_mode"], "recycle")
+            mocked.assert_called_once_with([r"C:\Temp\demo.tmp"], dry_run=False, move_to_recycle=True)
+            hist = tmp_hist.get_history()
+            self.assertEqual(hist["total_entries"], 1)
+            self.assertEqual(hist["entries"][0]["delete_mode"], "recycle")
 
     def test_scan_duplicates_endpoint(self):
         with patch("app.DuplicateScanner.scan_duplicates", return_value={"status": "success", "total_groups": 1}) as mocked:
@@ -146,6 +163,41 @@ class TestHTTPAPI(unittest.TestCase):
         self.assertEqual(code, 200)
         self.assertFalse(json.loads(body)["enabled"])
         m_tog.assert_called_once_with("Steam", "Run", False)
+
+    def test_drives_history_and_async_scan_endpoints(self):
+        code, body = _invoke_handler("GET", "/api/drives")
+        self.assertEqual(code, 200)
+        drives_res = json.loads(body)
+        self.assertEqual(drives_res["status"], "success")
+        self.assertTrue(any(d["drive"] == "C:" for d in drives_res["drives"]))
+
+        with patch("app.StorageAnalyzer.analyze_drive", return_value={"status": "success", "drive": "D:"}) as m_drv:
+            code, body = _invoke_handler("GET", "/api/storage-analyzer?drive=D:")
+        self.assertEqual(code, 200)
+        self.assertEqual(json.loads(body)["drive"], "D:")
+        m_drv.assert_called_once_with("D:")
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            tmp_hist = HistoryManager(history_file=os.path.join(tmpdir, "hist.json"))
+            tmp_hist.record_event("clean_items", 2048, deleted_count=2, drive="C:")
+            with patch("app.history_manager", tmp_hist):
+                code, body = _invoke_handler("GET", "/api/history")
+                self.assertEqual(code, 200)
+                self.assertEqual(json.loads(body)["total_entries"], 1)
+
+                code, _ = _invoke_handler("POST", "/api/history/clear", {})
+                self.assertEqual(code, 200)
+                self.assertEqual(tmp_hist.get_history()["total_entries"], 0)
+
+        with patch("app._start_async_scan", return_value={"status": "running", "job_id": 7, "progress_pct": 2}) as m_start:
+            code, body = _invoke_handler("POST", "/api/scan/start", {"include_large": False})
+        self.assertEqual(code, 200)
+        self.assertEqual(json.loads(body)["job_id"], 7)
+        m_start.assert_called_once_with(inc_large=False, min_large=100)
+
+        code, body = _invoke_handler("GET", "/api/scan/status")
+        self.assertEqual(code, 200)
+        self.assertEqual(json.loads(body)["status"], "idle")
 
 
 if __name__ == "__main__":
