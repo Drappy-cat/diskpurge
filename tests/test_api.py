@@ -48,7 +48,7 @@ class TestHTTPAPI(unittest.TestCase):
         self.assertEqual(code, 200)
         payload = json.loads(body)
         self.assertEqual(payload["status"], "pong")
-        self.assertEqual(payload["version"], "3.3.0")
+        self.assertEqual(payload["version"], "3.4.0")
 
         code, body = _invoke_handler("GET", "/api/disk")
         self.assertEqual(code, 200)
@@ -109,6 +109,16 @@ class TestHTTPAPI(unittest.TestCase):
         self.assertEqual(code, 200)
         self.assertEqual(json.loads(body)["total_groups"], 1)
         mocked.assert_called_once_with(min_size_mb=5.0)
+
+    def test_storage_inspect_endpoint_validation_and_success(self):
+        code, _ = _invoke_handler("GET", "/api/storage-analyzer/inspect")
+        self.assertEqual(code, 400)
+
+        with patch("app.StorageAnalyzer.inspect_folder", return_value={"status": "success", "items": []}) as mocked:
+            code, body = _invoke_handler("GET", r"/api/storage-analyzer/inspect?path=C:\ProgramData")
+        self.assertEqual(code, 200)
+        self.assertEqual(json.loads(body)["status"], "success")
+        mocked.assert_called_once_with(r"C:\ProgramData")
 
     def test_scan_large_forwards_safety_and_usage_filters(self):
         with patch.object(app.scanner, "scan_large_files", return_value={"items": [], "total_files": 0}) as mocked:

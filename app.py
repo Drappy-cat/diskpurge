@@ -137,6 +137,17 @@ class CleanerHTTPHandler(BaseHTTPRequestHandler):
             self.send_json(res, is_head=is_head)
             return
 
+        # API: Interactive Drill-Down Folder Inspector
+        if path == "/api/storage-analyzer/inspect":
+            target_path = query.get("path", [""])[0]
+            if not target_path:
+                self.send_json({"status": "error", "message": "Parameter path harus diisi."}, status_code=400, is_head=is_head)
+                return
+            res = StorageAnalyzer.inspect_folder(target_path)
+            status_code = 200 if res.get("status") == "success" else 400
+            self.send_json(res, status_code=status_code, is_head=is_head)
+            return
+
         # API: System Tools Status
         if path == "/api/system-tools/status":
             res = WindowsSystemOptimizer.get_summary()
@@ -145,7 +156,7 @@ class CleanerHTTPHandler(BaseHTTPRequestHandler):
 
         # API: Health Check
         if path == "/api/ping":
-            self.send_json({"status": "pong", "version": "3.3.0", "is_admin": is_admin()}, is_head=is_head)
+            self.send_json({"status": "pong", "version": "3.4.0", "is_admin": is_admin()}, is_head=is_head)
             return
 
         # Static files serving

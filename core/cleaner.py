@@ -385,6 +385,179 @@ class StorageAnalyzer:
             "user_folders": user_items
         }
 
+    @staticmethod
+    def _classify_folder_safety(full_path: str, is_dir: bool = True) -> Tuple[str, str]:
+        """Classify safety level and guidance for an arbitrary inspected path."""
+        norm = os.path.normpath(full_path).lower()
+        base = os.path.basename(norm)
+
+        critical_exact = (
+            r"c:\windows", r"c:\windows\system32", r"c:\windows\syswow64", r"c:\windows\winsxs",
+            r"c:\windows\boot", r"c:\windows\installer", r"c:\windows\assembly",
+            r"c:\windows\servicing", r"c:\program files", r"c:\program files (x86)",
+            r"c:\recovery", r"c:\system volume information", r"c:\boot",
+        )
+        for c in critical_exact:
+            if norm == c or (c in (r"c:\windows\system32", r"c:\windows\syswow64", r"c:\windows\winsxs", r"c:\windows\boot") and norm.startswith(c + "\\")):
+                return "do_not_delete", "Folder inti sistem operasi atau instalasi aplikasi. Jangan dihapus manual!"
+
+        if norm.endswith(".vhdx") or norm.endswith(".vhd"):
+            return "caution", "Virtual Disk Docker/WSL2. Jangan hapus langsung; gunakan `docker system prune` atau `Optimize-VHD`."
+
+        if base in ("temp", "tmp", "crashdumps", "minidump", "d3dscache", "dxcache", "glcache", "logs", "sessionlogs"):
+            return "very_safe", "Folder temporer, log, atau shader cache — sangat aman dibersihkan."
+
+        if any(tok in base for tok in ("cache", "ota-artifacts", "downloader", "npm-cache", "go-build", "ms-playwright")):
+            return "safe", "Folder cache atau arsip installer lama — aman dibersihkan dan dapat dibuat ulang."
+
+        if base in ("documents", "desktop", "pictures", "music", "onedrive"):
+            return "risky", "Folder data pribadi pengguna. Periksa isinya dengan teliti."
+
+        if not is_dir and os.path.splitext(base)[1] in (".sys", ".dll", ".exe"):
+            return "caution", "File biner atau sistem. Pastikan bukan bagian program aktif sebelum menghapus."
+
+        return "caution", "Telusuri sub-folder lebih dalam sebelum memutuskan untuk membersihkan."
+
+    @classmethod
+    def inspect_folder(cls, target_path: str, max_children: int = 40) -> Dict[str, Any]:
+        """
+        Interactive drill-down folder inspector.
+        Measures direct child folders & largest files inside `target_path` concurrently.
+        """
+        if not target_path:
+            return {"status": "error", "message": "Path target tidak boleh kosong."}
+
+        norm = os.path.normpath(target_path)
+        if len(norm) == 2 and norm[1] == ":":
+            norm += "\\"
+
+        if not os.path.isdir(norm):
+            return {"status": "error", "message": f"Direktori tidak ditemukan: {target_path}"}
+
+        now = time.time()
+        children_dirs: List[Tuple[str, str, float]] = []
+        direct_files: List[Dict[str, Any]] = []
+        direct_files_total = 0
+
+        try:
+            with os.scandir(norm) as it:
+                for e in it:
+                    try:
+                        if e.is_dir(follow_symlinks=False):
+                            if e.name in ("$Recycle.Bin", "System Volume Information"):
+                                continue
+                            st = e.stat(follow_symlinks=False)
+                            children_dirs.append((e.name, e.path, st.st_mtime))
+                        elif e.is_file(follow_symlinks=False):
+                            st = e.stat(follow_symlinks=False)
+                            direct_files_total += st.st_size
+                            safety, desc = cls._classify_folder_safety(e.path, is_dir=False)
+                            tier = SAFETY_TIERS[safety]
+                            usage = SafetyClassifier.classify_file_usage(st.st_mtime, now=now)
+                            direct_files.append({
+                                "name": e.name,
+                                "path": e.path,
+                                "is_dir": False,
+                                "size_bytes": st.st_size,
+                                "size_formatted": JunkScanner.format_size(st.st_size),
+                                "safety": safety,
+                                "safety_label": tier["label"],
+                                "safety_emoji": tier["badge_emoji"],
+                                "description": desc,
+                                "usage_level": usage["usage_level"],
+                                "usage_label": usage["usage_label"],
+                                "usage_emoji": usage["usage_emoji"],
+                                "age_label": usage["age_label"],
+                                "is_estimated": False,
+                            })
+                    except (PermissionError, FileNotFoundError, OSError):
+                        pass
+        except (PermissionError, OSError) as e:
+            return {"status": "error", "message": f"Tidak dapat mengakses direktori: {e}"}
+
+        def _measure_child_dir(info: Tuple[str, str, float]) -> Dict[str, Any]:
+            name, path, fallback_mtime = info
+            total = 0
+            count = 0
+            newest = fallback_mtime
+            max_depth = 3
+            max_files = 18000
+
+            def _walk(curr: str, depth: int):
+                nonlocal total, count, newest
+                if depth > max_depth or count >= max_files:
+                    return
+                try:
+                    with os.scandir(curr) as sub_it:
+                        for se in sub_it:
+                            if count >= max_files:
+                                return
+                            try:
+                                if se.is_file(follow_symlinks=False):
+                                    st = se.stat(follow_symlinks=False)
+                                    total += st.st_size
+                                    count += 1
+                                    if st.st_mtime > newest:
+                                        newest = st.st_mtime
+                                elif se.is_dir(follow_symlinks=False):
+                                    _walk(se.path, depth + 1)
+                            except (PermissionError, FileNotFoundError, OSError):
+                                pass
+                except (PermissionError, OSError):
+                    pass
+
+            _walk(path, 0)
+            safety, desc = cls._classify_folder_safety(path, is_dir=True)
+            tier = SAFETY_TIERS[safety]
+            usage = SafetyClassifier.classify_file_usage(newest, now=now)
+            return {
+                "name": name,
+                "path": path,
+                "is_dir": True,
+                "size_bytes": total,
+                "size_formatted": JunkScanner.format_size(total),
+                "safety": safety,
+                "safety_label": tier["label"],
+                "safety_emoji": tier["badge_emoji"],
+                "description": desc,
+                "usage_level": usage["usage_level"],
+                "usage_label": usage["usage_label"],
+                "usage_emoji": usage["usage_emoji"],
+                "age_label": usage["age_label"],
+                "is_estimated": count >= max_files,
+            }
+
+        with concurrent.futures.ThreadPoolExecutor(max_workers=6) as ex:
+            dir_results = list(ex.map(_measure_child_dir, children_dirs))
+
+        combined = dir_results + direct_files
+        total_bytes = sum(x["size_bytes"] for x in dir_results) + direct_files_total
+        for item in combined:
+            item["percent_of_parent"] = round((item["size_bytes"] / total_bytes) * 100, 1) if total_bytes > 0 else 0
+
+        combined.sort(key=lambda x: x["size_bytes"], reverse=True)
+        combined = combined[:max_children]
+
+        # Build breadcrumbs
+        drive, tail = os.path.splitdrive(norm)
+        breadcrumbs = [{"name": drive + "\\", "path": drive + "\\"}] if drive else []
+        acc = drive + "\\" if drive else ""
+        for part in [p for p in tail.split(os.sep) if p]:
+            acc = os.path.join(acc, part)
+            breadcrumbs.append({"name": part, "path": acc})
+
+        parent_path = os.path.dirname(norm) if len(breadcrumbs) > 1 else None
+
+        return {
+            "status": "success",
+            "path": norm,
+            "parent_path": parent_path,
+            "breadcrumbs": breadcrumbs,
+            "total_bytes": total_bytes,
+            "size_formatted": JunkScanner.format_size(total_bytes),
+            "items": combined,
+        }
+
 
 class DependencyScanner:
     """
@@ -546,6 +719,54 @@ class JunkScanner:
         self.telemetry = UsageTelemetryEngine()
         self.software_analyzer = SoftwareAnalyzer(telemetry=self.telemetry)
 
+    @staticmethod
+    def _discover_browser_cache_paths(user_data_dir: str, include_service_worker: bool = True) -> List[str]:
+        """Discover cache directories across Default, Profile 1, Profile 2, Guest Profile, etc."""
+        discovered: List[str] = []
+        if not user_data_dir or not os.path.isdir(user_data_dir):
+            return discovered
+
+        profile_dirs: List[str] = []
+        try:
+            with os.scandir(user_data_dir) as it:
+                for e in it:
+                    if e.is_dir(follow_symlinks=False):
+                        if e.name == "Default" or e.name.startswith("Profile ") or e.name == "Guest Profile":
+                            profile_dirs.append(e.path)
+        except OSError:
+            pass
+
+        if not profile_dirs:
+            profile_dirs = [os.path.join(user_data_dir, "Default")]
+
+        sub_caches = ["Cache", "Code Cache", "GPUCache"]
+        if include_service_worker:
+            sub_caches.append(os.path.join("Service Worker", "CacheStorage"))
+
+        for prof in profile_dirs:
+            for sub in sub_caches:
+                discovered.append(os.path.join(prof, sub))
+        return discovered
+
+    @staticmethod
+    def _discover_jetbrains_cache_paths(local_appdata: str) -> List[str]:
+        """Discover JetBrains IDE caches and logs in AppData\\Local (never touches Roaming config)."""
+        jb_root = os.path.join(local_appdata, "JetBrains")
+        found: List[str] = []
+        if not os.path.isdir(jb_root):
+            return found
+        try:
+            with os.scandir(jb_root) as it:
+                for ide_dir in it:
+                    if ide_dir.is_dir(follow_symlinks=False):
+                        for sub in ("caches", "log", "tmp"):
+                            cand = os.path.join(ide_dir.path, sub)
+                            if os.path.isdir(cand):
+                                found.append(cand)
+        except OSError:
+            pass
+        return found
+
     def get_scan_targets(self) -> Dict[str, Dict[str, Any]]:
         """
         Define known junk, cache, and log paths with granular safety explanations,
@@ -667,11 +888,11 @@ class JunkScanner:
                 "max_depth": 3
             },
             "nvidia_installer_cache": {
-                "name": "NVIDIA Driver & Package Installer Cache",
+                "name": "NVIDIA Driver, OTA & Installer Cache",
                 "category": "system",
                 "safety": "safe",
-                "description": "Paket unduhan driver NVIDIA GeForce Experience / NVIDIA App lama.",
-                "safety_reason": "Salinan installer driver lama — driver yang sudah terpasang berada di System32/DriverStore.",
+                "description": "Paket unduhan driver NVIDIA App (UpdateFramework OTA) & installer lama.",
+                "safety_reason": "Salinan installer/OTA driver lama — driver GPU aktif berada di Windows DriverStore.",
                 "delete_impact": "Driver GPU Anda tetap berjalan 100% normal.",
                 "app_exes": ["nvidia app.exe", "nvcontainer.exe"],
                 "app_keywords": ["nvidia"],
@@ -679,9 +900,13 @@ class JunkScanner:
                     os.path.join(self.programdata, r"NVIDIA Corporation\Downloader"),
                     os.path.join(self.programdata, r"NVIDIA Corporation\NetService"),
                     os.path.join(self.programdata, r"NVIDIA Corporation\NV_Cache"),
+                    os.path.join(self.programdata, r"NVIDIA Corporation\NVIDIA App\UpdateFramework\ota-artifacts"),
+                    os.path.join(self.programdata, r"NVIDIA Corporation\NVIDIA App\Installer"),
+                    os.path.join(self.programdata, r"NVIDIA Corporation\NVIDIA App\Logs"),
+                    os.path.join(self.programdata, r"NVIDIA Corporation\NVIDIA App\SessionLogs"),
                     os.path.join(self.local_appdata, r"NVIDIA Corporation\NVIDIA GeForce Experience\CefCache"),
                 ],
-                "max_depth": 4
+                "max_depth": 6
             },
             "windows_upgrade_cache": {
                 "name": "Windows Old / Upgrade Setup Files",
@@ -863,56 +1088,78 @@ class JunkScanner:
                 ],
                 "max_depth": 5
             },
+            "jetbrains_cache": {
+                "name": "JetBrains IDE Cache & Logs (IntelliJ/PyCharm)",
+                "category": "dev",
+                "safety": "safe",
+                "description": "Cache indeks & log JetBrains IDE di AppData\\Local. Pengaturan proyek TETAP AMAN.",
+                "safety_reason": "Hanya indeks/cache sementara di AppData\\Local; konfigurasi & plugin di Roaming aman.",
+                "delete_impact": "IDE akan mengindeks ulang proyek saat dibuka kembali.",
+                "app_exes": ["idea64.exe", "pycharm64.exe", "webstorm64.exe"],
+                "app_keywords": ["jetbrains", "intellij", "pycharm"],
+                "paths": self._discover_jetbrains_cache_paths(self.local_appdata),
+                "max_depth": 5
+            },
+            "android_cache": {
+                "name": "Android SDK Temp & Build Cache",
+                "category": "dev",
+                "safety": "safe",
+                "description": "Cache build Android (.android\\cache) & unduhan temp SDK. AVD Emulator tetap aman.",
+                "safety_reason": "Hanya membersihkan folder cache & .temp — emulator AVD & SDK platform tidak tersentuh.",
+                "delete_impact": "Build Android mungkin membuat ulang cache lokal seperlunya.",
+                "app_exes": ["studio64.exe"],
+                "app_keywords": ["androidstudio"],
+                "paths": [
+                    os.path.join(self.user_profile, r".android\cache"),
+                    os.path.join(self.user_profile, r".android\build-cache"),
+                    os.path.join(self.local_appdata, r"Android\Sdk\.temp"),
+                ],
+                "max_depth": 5
+            },
 
             # =========================================================================
-            # 4. Browser Caches (Aman / Safe - Password & History TETAP AMAN)
+            # 4. Browser Caches (Multi-Profile - Password & History TETAP AMAN)
             # =========================================================================
             "chrome_cache": {
-                "name": "Google Chrome Web Cache",
+                "name": "Google Chrome Web Cache (Semua Profil)",
                 "category": "browser",
                 "safety": "safe",
-                "description": "Cache gambar, JS, dan GPU Chrome. Riwayat, login & sandi TETAP AMAN.",
-                "safety_reason": "Hanya menghapus folder Cache/Code Cache/GPUCache — cookie, bookmark & password tidak tersentuh.",
+                "description": "Cache gambar, JS, dan GPU Chrome di semua profil. Riwayat, login & sandi TETAP AMAN.",
+                "safety_reason": "Hanya menghapus folder Cache/Code Cache/GPUCache tiap profil — cookie, bookmark & password aman.",
                 "delete_impact": "Halaman web memuat gambar ulang sekali saat pertama kali dikunjungi kembali.",
                 "app_exes": ["chrome.exe"],
                 "app_keywords": ["chrome"],
-                "paths": [
-                    os.path.join(self.local_appdata, r"Google\Chrome\User Data\Default\Cache"),
-                    os.path.join(self.local_appdata, r"Google\Chrome\User Data\Default\Code Cache"),
-                    os.path.join(self.local_appdata, r"Google\Chrome\User Data\Default\GPUCache"),
-                    os.path.join(self.local_appdata, r"Google\Chrome\User Data\Default\Service Worker\CacheStorage"),
-                ],
+                "paths": self._discover_browser_cache_paths(
+                    os.path.join(self.local_appdata, r"Google\Chrome\User Data"), include_service_worker=True
+                ),
                 "max_depth": 4
             },
             "edge_cache": {
-                "name": "Microsoft Edge Cache",
+                "name": "Microsoft Edge Cache (Semua Profil)",
                 "category": "browser",
                 "safety": "safe",
-                "description": "Cache browser Microsoft Edge. Riwayat, bookmark & sandi TETAP AMAN.",
-                "safety_reason": "Hanya cache web & GPU — profil, login, dan bookmark tidak dihapus.",
+                "description": "Cache browser Microsoft Edge di semua profil. Riwayat, bookmark & sandi TETAP AMAN.",
+                "safety_reason": "Hanya cache web & GPU tiap profil — login dan bookmark tidak dihapus.",
                 "delete_impact": "Situs akan memuat ulang aset gambar sekali saja.",
                 "app_exes": ["msedge.exe"],
                 "app_keywords": ["msedge"],
-                "paths": [
-                    os.path.join(self.local_appdata, r"Microsoft\Edge\User Data\Default\Cache"),
-                    os.path.join(self.local_appdata, r"Microsoft\Edge\User Data\Default\Code Cache"),
-                    os.path.join(self.local_appdata, r"Microsoft\Edge\User Data\Default\GPUCache"),
-                ],
+                "paths": self._discover_browser_cache_paths(
+                    os.path.join(self.local_appdata, r"Microsoft\Edge\User Data"), include_service_worker=False
+                ),
                 "max_depth": 4
             },
             "brave_cache": {
-                "name": "Brave Browser Cache",
+                "name": "Brave Browser Cache (Semua Profil)",
                 "category": "browser",
                 "safety": "safe",
-                "description": "Cache browser Brave. Bookmark, dompet & sandi TETAP AMAN.",
-                "safety_reason": "Hanya menghapus cache aset web sementara Brave.",
+                "description": "Cache browser Brave di semua profil. Bookmark, dompet & sandi TETAP AMAN.",
+                "safety_reason": "Hanya menghapus cache aset web sementara Brave tiap profil.",
                 "delete_impact": "Situs akan memuat ulang gambar/skrip sekali saat dibuka kembali.",
                 "app_exes": ["brave.exe"],
                 "app_keywords": ["brave"],
-                "paths": [
-                    os.path.join(self.local_appdata, r"BraveSoftware\Brave-Browser\User Data\Default\Cache"),
-                    os.path.join(self.local_appdata, r"BraveSoftware\Brave-Browser\User Data\Default\Code Cache"),
-                ],
+                "paths": self._discover_browser_cache_paths(
+                    os.path.join(self.local_appdata, r"BraveSoftware\Brave-Browser\User Data"), include_service_worker=False
+                ),
                 "max_depth": 4
             },
             "firefox_cache": {
@@ -1101,16 +1348,19 @@ class JunkScanner:
         newest_mtime = 0.0
         oldest_mtime = float("inf")
         dormant_cutoff = now - (30 * 86400)
+        subfolder_totals: Dict[str, int] = {}
 
         paths = target_info.get("paths", [])
         max_depth = target_info.get("max_depth", 4)
         file_filter = target_info.get("file_filter", None)
         base_safety = target_info.get("safety", "safe")
 
-        def _consider_file(entry_name: str, entry_path: str, current_dir: str, sz: int, mtime: float, atime: float):
+        def _consider_file(entry_name: str, entry_path: str, current_dir: str, sz: int, mtime: float, atime: float, bucket: str):
             nonlocal total_size, total_files, dormant_bytes, dormant_files, newest_mtime, oldest_mtime, seq
             total_size += sz
             total_files += 1
+            if bucket:
+                subfolder_totals[bucket] = subfolder_totals.get(bucket, 0) + sz
             if mtime < dormant_cutoff:
                 dormant_bytes += sz
                 dormant_files += 1
@@ -1141,7 +1391,7 @@ class JunkScanner:
                 else:
                     heapq.heapreplace(top_heap, (sz, seq, raw_item))
 
-        def _traverse(current_dir: str, depth: int):
+        def _traverse(current_dir: str, depth: int, root_label: str):
             if depth > max_depth:
                 return
             try:
@@ -1152,9 +1402,10 @@ class JunkScanner:
                                 if file_filter and not file_filter(entry.name):
                                     continue
                                 st = entry.stat(follow_symlinks=False)
-                                _consider_file(entry.name, entry.path, current_dir, st.st_size, st.st_mtime, st.st_atime)
+                                _consider_file(entry.name, entry.path, current_dir, st.st_size, st.st_mtime, st.st_atime, root_label)
                             elif entry.is_dir(follow_symlinks=False):
-                                _traverse(entry.path, depth + 1)
+                                next_bucket = os.path.join(root_label, entry.name) if depth == 0 and len(paths) == 1 else root_label
+                                _traverse(entry.path, depth + 1, next_bucket)
                         except (PermissionError, FileNotFoundError, OSError):
                             pass
             except (PermissionError, FileNotFoundError, OSError):
@@ -1162,14 +1413,15 @@ class JunkScanner:
 
         for p in paths:
             if p and os.path.exists(p):
+                label = os.path.basename(os.path.normpath(p)) or p
                 if os.path.isfile(p):
                     try:
                         st = os.stat(p)
-                        _consider_file(os.path.basename(p), p, os.path.dirname(p), st.st_size, st.st_mtime, st.st_atime)
+                        _consider_file(os.path.basename(p), p, os.path.dirname(p), st.st_size, st.st_mtime, st.st_atime, label)
                     except OSError:
                         pass
                 else:
-                    _traverse(p, 0)
+                    _traverse(p, 0, label)
 
         # Query owning software telemetry (if this cache belongs to a specific app)
         app_exes = target_info.get("app_exes") or []
@@ -1225,6 +1477,11 @@ class JunkScanner:
 
         newest_days = max(0, int((now - newest_mtime) // 86400)) if newest_mtime > 0 else None
         oldest_days = max(0, int((now - oldest_mtime) // 86400)) if oldest_mtime < float("inf") else None
+        subfolder_summary = [
+            {"name": k, "size_bytes": v, "size_formatted": self.format_size(v)}
+            for k, v in sorted(subfolder_totals.items(), key=lambda x: x[1], reverse=True)[:5]
+            if v > 0
+        ]
 
         return {
             "target_id": target_id,
@@ -1253,6 +1510,7 @@ class JunkScanner:
             "dormant_formatted": self.format_size(dormant_bytes),
             "dormant_files": dormant_files,
             "dormant_percent": dormant_pct,
+            "subfolder_summary": subfolder_summary,
             "paths": [p for p in paths if os.path.exists(p)],
             "total_files": total_files,
             "total_bytes": total_size,

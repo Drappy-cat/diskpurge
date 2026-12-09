@@ -21,7 +21,7 @@
                     </svg>
                 </div>
                 <div>
-                    <div class="brand-title">DiskPurge <span class="accent-text">C:</span> <span class="version-pill">v3.3 Smart</span></div>
+                    <div class="brand-title">DiskPurge <span class="accent-text">C:</span> <span class="version-pill">v3.4 Smart</span></div>
                     <div class="brand-subtitle">Pemilah Keamanan Multi-Tier, Deteksi Frekuensi Pemakaian &amp; Optimizer Disk C:</div>
                 </div>
             </div>
@@ -727,6 +727,22 @@
                         <div class="loading-placeholder">Memuat analisis folder profil pengguna...</div>
                     </div>
                 </div>
+            </div>
+
+            <!-- Interactive Drill-Down Folder Inspector -->
+            <div id="storage-drilldown-card" class="card hidden">
+                <div class="card-header" style="flex-wrap: wrap; gap: 10px;">
+                    <div class="card-title-wrap" style="flex-wrap: wrap;">
+                        <span class="card-icon cyan">🔎</span>
+                        <span>Telusuri Isi Folder:</span>
+                        <div id="drilldown-breadcrumbs" class="breadcrumbs-bar"></div>
+                    </div>
+                    <div style="display: flex; gap: 8px; align-items: center;">
+                        <button id="btn-drilldown-up" class="btn btn-secondary btn-xs" disabled>⬆️ Naik</button>
+                        <button id="btn-drilldown-close" class="btn btn-ghost btn-xs">&times; Tutup</button>
+                    </div>
+                </div>
+                <div id="drilldown-list" class="storage-bar-list"></div>
             </div>
         </div>
 

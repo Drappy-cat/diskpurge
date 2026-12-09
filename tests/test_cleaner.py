@@ -5,7 +5,7 @@ import unittest
 from unittest.mock import patch
 
 from core.analyzer import UsageTelemetryEngine
-from core.cleaner import JunkScanner
+from core.cleaner import JunkScanner, StorageAnalyzer
 
 
 class TestJunkScannerSafetyAndCleaning(unittest.TestCase):
@@ -155,6 +155,49 @@ class TestJunkScannerSafetyAndCleaning(unittest.TestCase):
             self.assertEqual(res["skipped_count"], 1)
             self.assertEqual(res["freed_bytes"], 4096)
             self.assertIn("new_recycle_bin", res)
+
+    def test_discover_browser_cache_paths_finds_multi_profiles(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            for prof in ("Default", "Profile 1", "Profile 2", "Crashpad"):
+                os.makedirs(os.path.join(tmpdir, prof))
+
+            found = JunkScanner._discover_browser_cache_paths(tmpdir, include_service_worker=False)
+            joined = "|".join(found)
+            self.assertIn("Default", joined)
+            self.assertIn("Profile 1", joined)
+            self.assertIn("Profile 2", joined)
+            self.assertNotIn("Crashpad", joined)
+
+    def test_storage_analyzer_inspect_folder_and_subfolder_summary(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            sub_a = os.path.join(tmpdir, "cache")
+            sub_b = os.path.join(tmpdir, "Documents")
+            os.makedirs(sub_a)
+            os.makedirs(sub_b)
+            with open(os.path.join(sub_a, "blob.bin"), "wb") as fp:
+                fp.write(b"a" * 3000)
+            with open(os.path.join(sub_b, "note.txt"), "wb") as fp:
+                fp.write(b"b" * 1000)
+            with open(os.path.join(tmpdir, "root.vhdx"), "wb") as fp:
+                fp.write(b"c" * 500)
+
+            inspected = StorageAnalyzer.inspect_folder(tmpdir)
+            self.assertEqual(inspected["status"], "success")
+            self.assertEqual(inspected["total_bytes"], 4500)
+            self.assertTrue(len(inspected["breadcrumbs"]) >= 2)
+            by_name = {it["name"]: it for it in inspected["items"]}
+            self.assertEqual(by_name["cache"]["safety"], "safe")
+            self.assertEqual(by_name["Documents"]["safety"], "risky")
+            self.assertEqual(by_name["root.vhdx"]["safety"], "caution")
+            self.assertIn("Docker/WSL2", by_name["root.vhdx"]["description"])
+
+            # Verify fast_scan_category produces subfolder_summary
+            cat = self.scanner.fast_scan_category(
+                "multi_test",
+                {"name": "Multi", "category": "dev", "safety": "safe", "paths": [tmpdir], "max_depth": 3},
+            )
+            self.assertTrue(cat["subfolder_summary"])
+            self.assertEqual(cat["subfolder_summary"][0]["size_bytes"], 3000)
 
 
 if __name__ == "__main__":

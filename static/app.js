@@ -68,6 +68,8 @@ const CATEGORY_ICONS = {
     'nuget_cache': '💎',
     'yarn_cache': '🧶',
     'pnpm_cache': '⚡',
+    'jetbrains_cache': '🧠',
+    'android_cache': '🤖',
     'windows_update_download': '🔄',
     'delivery_optimization': '📡',
     'crash_dumps': '💥',
@@ -106,6 +108,8 @@ const CATEGORY_GROUPS = {
     'nuget_cache': 'dev',
     'yarn_cache': 'dev',
     'pnpm_cache': 'dev',
+    'jetbrains_cache': 'dev',
+    'android_cache': 'dev',
 
     'chrome_cache': 'browser',
     'edge_cache': 'browser',
@@ -245,6 +249,9 @@ function initEventListeners() {
 
     // Other Views Events
     document.getElementById('btn-refresh-storage').addEventListener('click', () => fetchStorageAnalyzer());
+    document.getElementById('btn-drilldown-close').addEventListener('click', () => {
+        document.getElementById('storage-drilldown-card').classList.add('hidden');
+    });
     document.getElementById('btn-scan-dependencies').addEventListener('click', () => fetchProjectDependencies());
     document.getElementById('btn-run-dism').addEventListener('click', () => runDismCleanup());
     document.getElementById('btn-hiber-off').addEventListener('click', () => setHibernation('off'));
@@ -828,6 +835,14 @@ function renderCategories() {
                     <div><strong>🛡️ Mengapa ${escapeHtml(safetyLabel)}:</strong> ${escapeHtml(cat.safety_reason || '-')}</div>
                     <div><strong>💡 Dampak Hapus:</strong> ${escapeHtml(cat.delete_impact || '-')}</div>
                 </div>
+                ${(cat.subfolder_summary && cat.subfolder_summary.length > 1) ? `
+                    <div class="subfolder-chips-row">
+                        <span style="color: var(--text-muted); font-weight: 600;">📁 Sub-folder terbesar:</span>
+                        ${cat.subfolder_summary.map(sf => `
+                            <span class="subfolder-chip">${escapeHtml(sf.name)}: <strong>${escapeHtml(sf.size_formatted)}</strong></span>
+                        `).join('')}
+                    </div>
+                ` : ''}
                 <table class="items-table">
                     <thead>
                         <tr>
@@ -1487,13 +1502,16 @@ async function fetchStorageAnalyzer() {
         state.storageData = data;
 
         const renderList = (items, scale) => items.map(rf => `
-            <div class="storage-bar-item">
+            <div class="storage-bar-item clickable" data-path="${encodeURIComponent(rf.path)}" onclick="inspectStorageEncoded(this)" title="Klik untuk menelusuri isi sub-folder di dalam ${escapeHtml(rf.path)}">
                 <div class="storage-bar-info" style="gap: 8px; flex-wrap: wrap;">
                     <span class="storage-bar-name">
                         ${escapeHtml(rf.name)}
                         <span class="safety-pill ${rf.safety || 'caution'}" style="margin-left: 6px;">${rf.safety_emoji || ''} ${escapeHtml(rf.safety_label || '')}</span>
                     </span>
-                    <span class="storage-bar-size">${escapeHtml(rf.size_formatted)} (${rf.percent_of_used}%)</span>
+                    <div style="display: flex; align-items: center; gap: 8px;">
+                        <span class="storage-bar-size">${escapeHtml(rf.size_formatted)} (${rf.percent_of_used}%)</span>
+                        <span class="btn btn-xs btn-secondary">🔎 Telusuri</span>
+                    </div>
                 </div>
                 <div class="storage-bar-track">
                     <div class="storage-bar-fill" style="width: ${Math.min(rf.percent_of_used * scale, 100)}%;"></div>
@@ -1506,10 +1524,82 @@ async function fetchStorageAnalyzer() {
 
         rootContainer.innerHTML = renderList(data.root_folders || [], 1.5);
         userContainer.innerHTML = renderList(data.user_folders || [], 2.0);
-        showToast('Analisis alokasi kapasitas Disk C: berhasil dimuat.', 'info');
+        showToast('Analisis alokasi kapasitas Disk C: dimuat. Klik folder mana saja untuk menelusuri isinya!', 'info');
     } catch (err) {
         rootContainer.innerHTML = `<div class="loading-placeholder">Gagal menganalisis: ${escapeHtml(err.message)}</div>`;
         userContainer.innerHTML = `<div class="loading-placeholder">Gagal menganalisis.</div>`;
+    }
+}
+
+window.inspectStorageEncoded = function(el) {
+    const p = decodeURIComponent(el.getAttribute('data-path'));
+    inspectStoragePath(p);
+};
+
+async function inspectStoragePath(targetPath) {
+    const card = document.getElementById('storage-drilldown-card');
+    const listEl = document.getElementById('drilldown-list');
+    const bcEl = document.getElementById('drilldown-breadcrumbs');
+    const upBtn = document.getElementById('btn-drilldown-up');
+
+    card.classList.remove('hidden');
+    listEl.innerHTML = `<div class="loading-placeholder">Menghitung ukuran sub-folder di <code>${escapeHtml(targetPath)}</code>...</div>`;
+    card.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+
+    try {
+        const res = await fetch(`/api/storage-analyzer/inspect?path=${encodeURIComponent(targetPath)}`);
+        const data = await res.json();
+        if (data.status !== 'success') {
+            listEl.innerHTML = `<div class="loading-placeholder">${escapeHtml(data.message || 'Gagal membuka folder.')}</div>`;
+            return;
+        }
+
+        bcEl.innerHTML = (data.breadcrumbs || []).map((b, i) => `
+            ${i > 0 ? '<span style="color: var(--text-muted);">/</span>' : ''}
+            <button class="breadcrumb-btn" data-path="${encodeURIComponent(b.path)}" onclick="inspectStorageEncoded(this)">${escapeHtml(b.name)}</button>
+        `).join('');
+
+        if (data.parent_path) {
+            upBtn.disabled = false;
+            upBtn.onclick = () => inspectStoragePath(data.parent_path);
+        } else {
+            upBtn.disabled = true;
+            upBtn.onclick = null;
+        }
+
+        const items = data.items || [];
+        if (items.length === 0) {
+            listEl.innerHTML = '<div class="loading-placeholder">Folder ini kosong atau tidak dapat diakses.</div>';
+            return;
+        }
+
+        listEl.innerHTML = items.map(item => `
+            <div class="storage-bar-item ${item.is_dir ? 'clickable' : ''}" ${item.is_dir ? `data-path="${encodeURIComponent(item.path)}" onclick="inspectStorageEncoded(this)"` : ''}>
+                <div class="storage-bar-info" style="gap: 8px; flex-wrap: wrap;">
+                    <span class="storage-bar-name">
+                        ${item.is_dir ? '📁' : '📄'} ${escapeHtml(item.name)}
+                        <span class="safety-pill ${item.safety}" style="margin-left: 6px;">${item.safety_emoji} ${escapeHtml(item.safety_label)}</span>
+                        <span class="usage-pill ${item.usage_level}" style="margin-left: 4px;">${item.usage_emoji} ${escapeHtml(item.age_label)}</span>
+                    </span>
+                    <div style="display: flex; align-items: center; gap: 8px;">
+                        <span class="storage-bar-size">${escapeHtml(item.size_formatted)} (${item.percent_of_parent}%)</span>
+                        <button class="action-icon-btn" data-path="${encodeURIComponent(item.path)}" onclick="event.stopPropagation(); openInExplorerEncoded(this);" title="Buka di Windows Explorer">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" class="action-svg">
+                                <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"></path>
+                            </svg>
+                        </button>
+                    </div>
+                </div>
+                <div class="storage-bar-track">
+                    <div class="storage-bar-fill" style="width: ${Math.min(item.percent_of_parent, 100)}%;"></div>
+                </div>
+                <div class="reason-subtext">
+                    <code>${escapeHtml(item.path)}</code> &bull; ${escapeHtml(item.description || '')}
+                </div>
+            </div>
+        `).join('');
+    } catch (err) {
+        listEl.innerHTML = `<div class="loading-placeholder">Gagal menelusuri: ${escapeHtml(err.message)}</div>`;
     }
 }
 

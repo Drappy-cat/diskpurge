@@ -2100,3 +2100,62 @@ body {
 .dup-original-row {
     background: rgba(16, 185, 129, 0.04);
 }
+
+/* ==========================================================================
+   v3.4 Drill-Down Storage Inspector & Subfolder Breakdown Chips
+   ========================================================================== */
+
+.storage-bar-item.clickable {
+    cursor: pointer;
+    transition: border-color var(--transition-fast), background-color var(--transition-fast);
+}
+
+.storage-bar-item.clickable:hover {
+    border-color: var(--accent-cyan);
+    background: rgba(20, 30, 52, 0.85);
+}
+
+.breadcrumbs-bar {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 4px;
+    text-transform: none;
+    letter-spacing: normal;
+}
+
+.breadcrumb-btn {
+    background: var(--bg-surface-elevated);
+    border: 1px solid var(--border-bright);
+    color: var(--text-primary);
+    padding: 2px 8px;
+    border-radius: 4px;
+    font-size: 11px;
+    font-family: var(--font-mono);
+    cursor: pointer;
+}
+
+.breadcrumb-btn:hover {
+    border-color: var(--accent-cyan);
+    color: #67e8f9;
+}
+
+.subfolder-chips-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    padding: 8px 18px;
+    background: rgba(14, 21, 38, 0.55);
+    border-bottom: 1px solid var(--border-subtle);
+    font-size: 11px;
+    align-items: center;
+}
+
+.subfolder-chip {
+    background: var(--bg-surface-elevated);
+    border: 1px solid var(--border-subtle);
+    padding: 2px 8px;
+    border-radius: 4px;
+    font-family: var(--font-mono);
+    color: var(--text-secondary);
+}
