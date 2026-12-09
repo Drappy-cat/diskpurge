@@ -6,11 +6,13 @@ Zero risk to Windows stability: strictly read-only telemetry with safe official 
 
 import os
 import re
+import json
 import time
 import codecs
 import struct
 import subprocess
 import winreg
+import xml.etree.ElementTree as ET
 from typing import Dict, List, Any, Optional, Set
 
 
@@ -131,6 +133,28 @@ CRITICAL_SOFTWARE_PATTERNS = [
     r"apple mobile device support",
     r"apple application support",
     r"anticheatexpert|vanguard|easyanticheat|battleye",
+    r"microsoft\.windowsstore|storepurchaseapp|desktopappinstaller|winget",
+    r"sechealthui|windowssubsystemforlinux|applicationcompatibilityenhancements",
+    r"heifimageextension|webpimageextension|vp9videoextensions|av1videoextension|rawimageextension",
+    r"ui\.xaml|vclibs|windowsappruntime|xboxidentityprovider",
+    r"fn\s*hot\s*keys|hotkey.*osd",
+]
+
+# Critical startup background tasks (NEVER suggest disabling via Startup Optimizer)
+STARTUP_CRITICAL_PATTERNS = [
+    r"securityhealth",
+    r"windows\s*defender",
+    r"msmpeng",
+    r"rtkaud",
+    r"realtek",
+    r"synaptics",
+    r"elan",
+    r"touchpad",
+    r"igfx|intel.*graphics",
+    r"amd.*radeon|amdrsserv",
+    r"nvbackend|nvcontainer|nvidia.*tray",
+    r"hotkey|fnkey|atkex",
+    r"Windows\s*Terminal|ctfmon",
 ]
 
 # Core development / productivity tools (Caution / Important rather than blindly safe)
@@ -245,6 +269,7 @@ class UsageTelemetryEngine:
       1. Currently running processes (tasklist)
       2. Windows UserAssist (run count, focus duration in minutes, exact last run timestamp)
       3. Windows FeatureUsage AppSwitched & AppLaunch (window switch & launch counters)
+      4. Windows Background Activity Moderator / BAM (exact execution FILETIME per binary)
     """
 
     def __init__(self):
@@ -254,6 +279,7 @@ class UsageTelemetryEngine:
         self.user_assist: List[Dict[str, Any]] = []
         self.app_switched: Dict[str, int] = {}
         self.app_launch: Dict[str, int] = {}
+        self.bam_records: Dict[str, float] = {}
         self.refresh(force=True)
 
     def refresh(self, force: bool = False):
@@ -265,6 +291,7 @@ class UsageTelemetryEngine:
         self.user_assist = self._read_user_assist()
         self.app_switched = self._read_feature_usage("AppSwitched")
         self.app_launch = self._read_feature_usage("AppLaunch")
+        self.bam_records = self._read_bam_activity()
 
     @staticmethod
     def _read_running_processes() -> Set[str]:
@@ -356,6 +383,50 @@ class UsageTelemetryEngine:
             pass
         return out
 
+    @staticmethod
+    def _read_bam_activity() -> Dict[str, float]:
+        """
+        Read Windows Background Activity Moderator (BAM) registry timestamps per executable.
+        Requires elevated privileges on most Windows systems; degrades silently to {} when unprivileged.
+        """
+        records: Dict[str, float] = {}
+        now = time.time()
+        root_subkey = r"SYSTEM\CurrentControlSet\Services\bam\State\UserSettings"
+        try:
+            with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, root_subkey) as root_k:
+                s_idx = 0
+                while True:
+                    try:
+                        sid = winreg.EnumKey(root_k, s_idx)
+                        s_idx += 1
+                    except OSError:
+                        break
+                    try:
+                        with winreg.OpenKey(root_k, sid) as sid_k:
+                            v_idx = 0
+                            while True:
+                                try:
+                                    name, val, _ = winreg.EnumValue(sid_k, v_idx)
+                                    v_idx += 1
+                                except OSError:
+                                    break
+                                if not isinstance(val, bytes) or len(val) < 8:
+                                    continue
+                                if not name or name.lower() in ("version", "sequence", "sequencenumber"):
+                                    continue
+                                filetime = struct.unpack_from("<Q", val, 0)[0]
+                                if filetime > 116444736000000000:
+                                    ts_cand = (filetime / 10000000.0) - 11644473600.0
+                                    if 946684800 < ts_cand <= now + 86400:
+                                        key_l = name.lower()
+                                        if ts_cand > records.get(key_l, 0.0):
+                                            records[key_l] = ts_cand
+                    except OSError:
+                        continue
+        except OSError:
+            pass
+        return records
+
     def query_app_activity(
         self,
         keywords: List[str],
@@ -391,6 +462,7 @@ class UsageTelemetryEngine:
         total_switches = 0
         total_focus_min = 0
         best_ts = 0.0
+        bam_hit = False
 
         def _matches(identifier: str, basename: str = "") -> bool:
             if exe_set:
@@ -424,7 +496,14 @@ class UsageTelemetryEngine:
                     else:
                         total_switches += count
 
-        has_direct_telemetry = is_running or total_runs > 0 or total_switches > 0 or best_ts > 0
+        # Match against BAM (Background Activity Moderator) timestamps if accessible
+        for bam_path, bam_ts in self.bam_records.items():
+            if _matches(bam_path, os.path.basename(bam_path)):
+                bam_hit = True
+                if bam_ts > best_ts:
+                    best_ts = bam_ts
+
+        has_direct_telemetry = is_running or total_runs > 0 or total_switches > 0 or best_ts > 0 or bam_hit
         effective_ts = max(best_ts, fallback_ts)
         if is_running:
             effective_ts = max(effective_ts, now)
@@ -464,6 +543,8 @@ class UsageTelemetryEngine:
         details = []
         if is_running:
             details.append("Sedang berjalan")
+        if bam_hit:
+            details.append("Tercatat BAM")
         if total_runs > 0:
             details.append(f"{total_runs}x dibuka")
         if total_switches > 0:
@@ -793,6 +874,8 @@ class SoftwareAnalyzer:
         stats = {
             "total_apps": 0,
             "apps_on_c": 0,
+            "win32_count": 0,
+            "uwp_count": 0,
             "frequent_count": 0,
             "occasional_count": 0,
             "rare_unused_count": 0,
@@ -801,11 +884,27 @@ class SoftwareAnalyzer:
             "reclaimable_c_bytes": 0,
         }
 
+        # Discover UWP / Microsoft Store apps as well and merge cleanly
+        for uwp_app in self._read_uwp_apps():
+            dedup_key = uwp_app["display_name"].lower().strip()
+            raw_key = uwp_app.get("id", "").lower().strip()
+            # Avoid duplicate entries if Win32 registry already captured the same product
+            already_present = (
+                dedup_key in raw_apps
+                or any(dedup_key in existing or existing in dedup_key for existing in raw_apps if len(existing) >= 6)
+            )
+            if not already_present and raw_key not in raw_apps:
+                raw_apps[dedup_key] = uwp_app
+
         for app in raw_apps.values():
             enriched = self._enrich_software(app, appdata_index)
             software_list.append(enriched)
 
             stats["total_apps"] += 1
+            if enriched.get("source") == "Microsoft Store (UWP)":
+                stats["uwp_count"] += 1
+            else:
+                stats["win32_count"] += 1
             if enriched["on_drive_c"]:
                 stats["apps_on_c"] += 1
             if enriched["usage_level"] == "frequent":
@@ -961,6 +1060,7 @@ class SoftwareAnalyzer:
             "size_bytes": size_bytes,
             "size_formatted": _format_size(size_bytes) if size_bytes > 0 else "Tidak terlapor",
             "is_pwa": is_pwa_wrapper,
+            "source": "Registry (Win32)",
         }
 
     @staticmethod
@@ -990,6 +1090,150 @@ class SoftwareAnalyzer:
 
         _walk(path, 0)
         return total
+
+    @staticmethod
+    def _parse_appx_manifest(manifest_path: str) -> Dict[str, str]:
+        """Extract clean DisplayName, PublisherDisplayName, and primary Executable from AppxManifest.xml."""
+        out = {"display_name": "", "publisher_display": "", "executable": ""}
+        if not manifest_path or not os.path.isfile(manifest_path):
+            return out
+        try:
+            tree = ET.parse(manifest_path)
+            root = tree.getroot()
+            for elem in root.iter():
+                tag = elem.tag.split("}")[-1] if "}" in elem.tag else elem.tag
+                if tag == "DisplayName" and not out["display_name"]:
+                    txt = (elem.text or "").strip()
+                    if txt and not txt.lower().startswith("ms-resource:"):
+                        out["display_name"] = txt
+                elif tag == "PublisherDisplayName" and not out["publisher_display"]:
+                    txt = (elem.text or "").strip()
+                    if txt and not txt.lower().startswith("ms-resource:"):
+                        out["publisher_display"] = txt
+                elif tag == "Application" and not out["executable"]:
+                    exe = (elem.attrib.get("Executable") or "").strip()
+                    if exe:
+                        out["executable"] = exe
+        except Exception:
+            pass
+        return out
+
+    def _read_uwp_apps(self) -> List[Dict[str, Any]]:
+        """Discover installed UWP / Microsoft Store apps via Get-AppxPackage + local package metadata."""
+        apps: List[Dict[str, Any]] = []
+        ps_cmd = (
+            "Get-AppxPackage | "
+            "Where-Object { -not $_.IsFramework -and -not $_.IsResourcePackage -and $_.SignatureKind -ne 'System' } | "
+            "Select-Object Name, PackageFamilyName, Publisher, Version, InstallLocation, SignatureKind | "
+            "ConvertTo-Json -Compress"
+        )
+        try:
+            creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+            res = subprocess.run(
+                ["powershell", "-NoProfile", "-Command", ps_cmd],
+                capture_output=True,
+                text=True,
+                timeout=8,
+                creationflags=creationflags,
+            )
+            if res.returncode != 0 or not res.stdout.strip():
+                return apps
+            parsed = json.loads(res.stdout)
+            if isinstance(parsed, dict):
+                parsed = [parsed]
+            if not isinstance(parsed, list):
+                return apps
+        except Exception:
+            return apps
+
+        packages_root = os.path.join(self.local_appdata, "Packages")
+        skip_prefixes = (
+            "microsoft.net.", "microsoft.vclibs", "microsoft.services.store",
+            "microsoft.advertising", "microsoft.windows.cloudexperiencehost",
+        )
+        guid_like_re = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-", re.I)
+
+        for pkg in parsed:
+            if not isinstance(pkg, dict):
+                continue
+            raw_name = str(pkg.get("Name") or "").strip()
+            pfn = str(pkg.get("PackageFamilyName") or "").strip()
+            install_loc = str(pkg.get("InstallLocation") or "").strip()
+            version = str(pkg.get("Version") or "-").strip()
+            raw_pub = str(pkg.get("Publisher") or "").strip()
+            if not raw_name:
+                continue
+            if raw_name.lower().startswith(skip_prefixes):
+                continue
+
+            manifest_info = self._parse_appx_manifest(
+                os.path.join(install_loc, "AppxManifest.xml") if install_loc else ""
+            )
+            display_name = manifest_info["display_name"]
+            if not display_name:
+                if guid_like_re.match(raw_name):
+                    # Internal unnamed Windows shell picker/dialog extension
+                    continue
+                display_name = raw_name.replace(".", " ")
+
+            publisher = manifest_info["publisher_display"]
+            if not publisher and "CN=" in raw_pub:
+                m_cn = re.search(r"CN=([^,]+)", raw_pub)
+                if m_cn:
+                    publisher = m_cn.group(1).strip('" ')
+            if not publisher:
+                publisher = "Microsoft Store"
+
+            size_bytes = 0
+            install_ts = 0.0
+            if install_loc and os.path.isdir(install_loc):
+                size_bytes += self._estimate_dir_size_fast(install_loc, max_depth=2, max_files=600)
+                try:
+                    install_ts = os.path.getmtime(install_loc)
+                except OSError:
+                    pass
+
+            appdata_mtime = 0.0
+            if pfn and os.path.isdir(packages_root):
+                uwp_data_dir = os.path.join(packages_root, pfn)
+                if os.path.isdir(uwp_data_dir):
+                    size_bytes += self._estimate_dir_size_fast(uwp_data_dir, max_depth=2, max_files=400)
+                    for sub in ("LocalState", "Settings", "AC"):
+                        cand = os.path.join(uwp_data_dir, sub)
+                        if os.path.isdir(cand):
+                            try:
+                                mt = os.path.getmtime(cand)
+                                if mt > appdata_mtime:
+                                    appdata_mtime = mt
+                            except OSError:
+                                pass
+
+            drive = "C:"
+            if install_loc and len(install_loc) >= 2 and install_loc[1] == ":":
+                drive = f"{install_loc[0].upper()}:"
+
+            apps.append({
+                "id": pfn or raw_name,
+                "display_name": display_name,
+                "publisher": publisher,
+                "version": version or "-",
+                "install_date": time.strftime("%Y-%m-%d", time.localtime(install_ts)) if install_ts > 0 else "-",
+                "install_ts": install_ts,
+                "install_location": install_loc,
+                "icon_exe": manifest_info["executable"],
+                "manifest_exe": manifest_info["executable"],
+                "package_family_name": pfn,
+                "appdata_mtime": appdata_mtime,
+                "uninstall_string": "",
+                "drive": drive,
+                "on_drive_c": drive == "C:",
+                "size_bytes": size_bytes,
+                "size_formatted": _format_size(size_bytes) if size_bytes > 0 else "Tidak terlapor",
+                "is_pwa": False,
+                "source": "Microsoft Store (UWP)",
+            })
+
+        return apps
 
     def _enrich_software(self, app: Dict[str, Any], appdata_index: Dict[str, float]) -> Dict[str, Any]:
         name = app["display_name"]
@@ -1029,11 +1273,18 @@ class SoftwareAnalyzer:
 
         keywords = _extract_distinctive_tokens(name)
 
-        # AppData folder mtime fallback (strict match on distinctive name/folder only)
-        fallback_ts = 0.0
+        appdata_mtime = app.get("appdata_mtime", 0.0) or 0.0
+        fallback_ts = appdata_mtime
         for cand in [name_l] + keywords + exact_phrases:
             if cand in appdata_index and appdata_index[cand] > fallback_ts:
                 fallback_ts = appdata_index[cand]
+
+        if app.get("package_family_name"):
+            exact_phrases.append(app["package_family_name"].lower())
+        if app.get("manifest_exe"):
+            m_exe = os.path.basename(app["manifest_exe"]).lower()
+            if m_exe not in GENERIC_WRAPPER_EXES and m_exe not in exe_names:
+                exe_names.insert(0, m_exe)
 
         activity = self.telemetry.query_app_activity(
             keywords=keywords,
@@ -1081,6 +1332,7 @@ class SoftwareAnalyzer:
         return {
             **app,
             **activity,
+            "source": app.get("source", "Registry (Win32)"),
             "safety": safety,
             "safety_rank": tier["rank"],
             "safety_score": tier["score"],
@@ -1101,6 +1353,345 @@ class SoftwareAnalyzer:
         except Exception:
             try:
                 subprocess.Popen(["control.exe", "appwiz.cpl"])
+                return True
+            except Exception:
+                return False
+
+
+class StartupAnalyzer:
+    """
+    Analyzes Windows Startup Registry Run keys and Startup folders, combines them with
+    StartupApproved enable/disable states and real UsageTelemetryEngine activity, and
+    provides safe non-destructive HKCU StartupApproved toggling (same mechanism as Task Manager).
+    """
+
+    STARTUP_REG_SOURCES = [
+        ("HKCU", winreg.HKEY_CURRENT_USER, r"Software\Microsoft\Windows\CurrentVersion\Run", "Run", "User Registry (Run)"),
+        ("HKCU", winreg.HKEY_CURRENT_USER, r"Software\Microsoft\Windows\CurrentVersion\RunOnce", "RunOnce", "User Registry (RunOnce)"),
+        ("HKLM", winreg.HKEY_LOCAL_MACHINE, r"Software\Microsoft\Windows\CurrentVersion\Run", "Run", "System Registry (Run)"),
+        ("HKLM", winreg.HKEY_LOCAL_MACHINE, r"Software\WOW6432Node\Software\Microsoft\Windows\CurrentVersion\Run", "Run32", "System 32-bit Registry (Run)"),
+    ]
+
+    STARTUP_APPROVED_PATHS = {
+        ("HKCU", "Run"): (winreg.HKEY_CURRENT_USER, r"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run"),
+        ("HKCU", "StartupFolder"): (winreg.HKEY_CURRENT_USER, r"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\StartupFolder"),
+        ("HKLM", "Run"): (winreg.HKEY_LOCAL_MACHINE, r"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run"),
+        ("HKLM", "Run32"): (winreg.HKEY_LOCAL_MACHINE, r"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run32"),
+        ("HKLM", "StartupFolder"): (winreg.HKEY_LOCAL_MACHINE, r"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\StartupFolder"),
+    }
+
+    def __init__(self, telemetry: Optional[UsageTelemetryEngine] = None):
+        self.telemetry = telemetry or UsageTelemetryEngine()
+        self.appdata = os.environ.get("APPDATA", "")
+        self.programdata = os.environ.get("PROGRAMDATA", r"C:\ProgramData")
+
+    @staticmethod
+    def _extract_exe_path(command: str) -> str:
+        """Extract the executable path from a Windows Run command string."""
+        if not command:
+            return ""
+        cmd = command.strip()
+        if cmd.startswith('"'):
+            end_q = cmd.find('"', 1)
+            if end_q > 1:
+                return os.path.expandvars(cmd[1:end_q].strip())
+        # Unquoted command: split before first switch or take up to .exe/.bat/.vbs/.cmd
+        m_ext = re.search(r"^(.*?\.(?:exe|bat|cmd|vbs|ps1|lnk))(?:\s|$)", cmd, re.I)
+        if m_ext:
+            return os.path.expandvars(m_ext.group(1).strip())
+        return os.path.expandvars(cmd.split()[0].strip())
+
+    def _read_approved_map(self, scope: str, kind: str) -> Dict[str, bool]:
+        """Read Windows StartupApproved binary flags: even first byte = Enabled, odd = Disabled."""
+        mapping: Dict[str, bool] = {}
+        target = self.STARTUP_APPROVED_PATHS.get((scope, kind))
+        if not target:
+            return mapping
+        hive, reg_path = target
+        try:
+            with winreg.OpenKey(hive, reg_path) as k:
+                idx = 0
+                while True:
+                    try:
+                        name, val, _ = winreg.EnumValue(k, idx)
+                        idx += 1
+                    except OSError:
+                        break
+                    if isinstance(val, bytes) and len(val) >= 1:
+                        mapping[name.lower()] = (val[0] % 2 == 0)
+        except OSError:
+            pass
+        return mapping
+
+    def _classify_startup_item(
+        self,
+        name: str,
+        command: str,
+        exe_path: str,
+        enabled: bool,
+        activity: Dict[str, Any],
+    ) -> Dict[str, Any]:
+        combined = f"{name} {command} {exe_path}".lower()
+        is_critical = any(re.search(pat, combined) for pat in STARTUP_CRITICAL_PATTERNS)
+
+        # Important dev/cloud sync tools deserve review rather than automatic blind disable
+        important_startup_re = r"onedrive|dropbox|google\s*drive|icloud|docker|tailscale|wireguard|cloudflare|proton"
+        is_important_service = bool(re.search(important_startup_re, combined))
+
+        if is_critical:
+            safety = "do_not_delete"
+            safety_reason = "Layanan sistem, keamanan, audio, atau driver hardware penting saat booting."
+            impact_label = "JANGAN NONAKTIFKAN: Menonaktifkan dapat mengganggu keamanan, audio, atau hardware PC."
+            rec, rec_label = "keep", "Wajib Aktif (Sistem)"
+        elif activity["usage_level"] == "frequent" or is_important_service:
+            safety = "caution"
+            if is_important_service:
+                safety_reason = "Layanan sinkronisasi cloud/VPN/jaringan yang umum dibutuhkan otomatis saat login."
+            else:
+                safety_reason = f"Aplikasi ini sering Anda pakai ({activity['usage_detail']})."
+            impact_label = "Boleh dinonaktifkan jika ingin boot lebih cepat, namun Anda harus membukanya manual."
+            rec, rec_label = "review_first", "Review (Sering Dipakai)"
+        else:
+            safety = "safe"
+            safety_reason = (
+                f"Startup opsional (launcher/updater/background app) dengan aktivitas {activity['usage_label'].lower()}."
+            )
+            impact_label = "Aman dinonaktifkan agar boot Windows & RAM lebih ringan; aplikasi tetap bisa dibuka manual kapan saja."
+            rec, rec_label = ("prioritize_clean" if enabled else "safe_to_clean"), (
+                "Kandidat Nonaktif Hemat Boot" if enabled else "Sudah Dinonaktifkan"
+            )
+
+        tier = SAFETY_TIERS[safety]
+        return {
+            "safety": safety,
+            "safety_rank": tier["rank"],
+            "safety_score": tier["score"],
+            "safety_label": tier["label"],
+            "safety_emoji": tier["badge_emoji"],
+            "safety_reason": safety_reason,
+            "impact_label": impact_label,
+            "recommendation": rec,
+            "recommendation_label": rec_label,
+        }
+
+    def scan_startup_items(self) -> Dict[str, Any]:
+        start_time = time.time()
+        self.telemetry.refresh()
+
+        approved_cache: Dict[tuple, Dict[str, bool]] = {}
+        for key in self.STARTUP_APPROVED_PATHS:
+            approved_cache[key] = self._read_approved_map(*key)
+
+        raw_entries: List[Dict[str, Any]] = []
+
+        # 1. Registry Run & RunOnce entries
+        for scope, hive, reg_path, kind, loc_label in self.STARTUP_REG_SOURCES:
+            try:
+                with winreg.OpenKey(hive, reg_path) as key:
+                    idx = 0
+                    while True:
+                        try:
+                            name, val, _ = winreg.EnumValue(key, idx)
+                            idx += 1
+                        except OSError:
+                            break
+                        cmd = str(val or "").strip()
+                        if not name or not cmd:
+                            continue
+                        approved_map = approved_cache.get((scope, kind), {})
+                        enabled = approved_map.get(name.lower(), True)
+                        raw_entries.append({
+                            "name": name,
+                            "command": cmd,
+                            "exe_path": self._extract_exe_path(cmd),
+                            "scope": scope,
+                            "kind": kind,
+                            "location_label": loc_label,
+                            "enabled": enabled,
+                            "can_toggle": scope == "HKCU" and kind == "Run",
+                        })
+            except OSError:
+                continue
+
+        # 2. Startup Folders (User + Common)
+        startup_folders = [
+            ("HKCU", os.path.join(self.appdata, "Microsoft", "Windows", "Start Menu", "Programs", "Startup"), "Startup Folder (User)"),
+            ("HKLM", os.path.join(self.programdata, "Microsoft", "Windows", "Start Menu", "Programs", "Startup"), "Startup Folder (All Users)"),
+        ]
+        for scope, folder_path, loc_label in startup_folders:
+            if not folder_path or not os.path.isdir(folder_path):
+                continue
+            approved_map = approved_cache.get((scope, "StartupFolder"), {})
+            try:
+                with os.scandir(folder_path) as it:
+                    for e in it:
+                        if e.name.lower() == "desktop.ini":
+                            continue
+                        if e.is_file(follow_symlinks=False):
+                            enabled = approved_map.get(e.name.lower(), True)
+                            raw_entries.append({
+                                "name": e.name,
+                                "command": e.path,
+                                "exe_path": e.path,
+                                "scope": scope,
+                                "kind": "StartupFolder",
+                                "location_label": loc_label,
+                                "enabled": enabled,
+                                "can_toggle": scope == "HKCU",
+                            })
+            except OSError:
+                continue
+
+        items: List[Dict[str, Any]] = []
+        stats = {
+            "total_items": 0,
+            "enabled_count": 0,
+            "disabled_count": 0,
+            "hkcu_count": 0,
+            "hklm_count": 0,
+            "safe_disable_count": 0,
+            "critical_count": 0,
+        }
+
+        for entry in raw_entries:
+            exe_path = entry["exe_path"]
+            exe_base = os.path.basename(exe_path).lower() if exe_path else ""
+            exe_names = [exe_base] if exe_base and exe_base.endswith(".exe") and exe_base not in GENERIC_WRAPPER_EXES else []
+            stem = os.path.splitext(entry["name"])[0]
+            keywords = _extract_distinctive_tokens(f"{stem} {os.path.splitext(exe_base)[0]}")
+
+            fallback_ts = 0.0
+            if exe_path and os.path.exists(exe_path):
+                try:
+                    fallback_ts = os.path.getmtime(exe_path)
+                except OSError:
+                    pass
+
+            activity = self.telemetry.query_app_activity(
+                keywords=keywords,
+                exe_names=exe_names,
+                fallback_ts=fallback_ts,
+            )
+            cls_meta = self._classify_startup_item(
+                name=entry["name"],
+                command=entry["command"],
+                exe_path=exe_path,
+                enabled=entry["enabled"],
+                activity=activity,
+            )
+
+            stats["total_items"] += 1
+            if entry["enabled"]:
+                stats["enabled_count"] += 1
+            else:
+                stats["disabled_count"] += 1
+            if entry["scope"] == "HKCU":
+                stats["hkcu_count"] += 1
+            else:
+                stats["hklm_count"] += 1
+            if cls_meta["safety"] == "do_not_delete":
+                stats["critical_count"] += 1
+            elif cls_meta["safety"] == "safe" and entry["enabled"]:
+                stats["safe_disable_count"] += 1
+
+            # Block toggling critical Windows/hardware startup items directly for safety
+            can_toggle = bool(entry["can_toggle"] and cls_meta["safety"] != "do_not_delete")
+
+            items.append({
+                "id": f"{entry['scope']}:{entry['kind']}:{entry['name']}",
+                **entry,
+                "can_toggle": can_toggle,
+                **activity,
+                **cls_meta,
+            })
+
+        # Enabled bloat/safe candidates first, then by safety_rank desc
+        items.sort(
+            key=lambda x: (
+                1 if x["enabled"] else 0,
+                x["safety_rank"],
+                0 if x["usage_level"] in ("rare", "unused") else -1,
+                x["name"].lower(),
+            ),
+            reverse=True,
+        )
+
+        return {
+            "status": "success",
+            "scan_duration_sec": round(time.time() - start_time, 2),
+            "stats": stats,
+            "items": items,
+        }
+
+    def toggle_hkcu_startup(self, entry_name: str, kind: str, enable: bool) -> Dict[str, Any]:
+        """
+        Non-destructively enable or disable a user-level (HKCU) startup entry via
+        Windows StartupApproved registry binary flags (identical to Task Manager Startup tab).
+        Never removes the Run value and never touches HKLM or critical system tasks.
+        """
+        if not entry_name or kind not in ("Run", "StartupFolder"):
+            return {
+                "status": "error",
+                "message": "Hanya item startup HKCU (Run / StartupFolder) yang dapat diubah langsung.",
+            }
+
+        combined = entry_name.lower()
+        # Verify entry exists in HKCU source and isn't critical
+        found_cmd = ""
+        if kind == "Run":
+            try:
+                with winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"Software\Microsoft\Windows\CurrentVersion\Run") as k:
+                    val, _ = winreg.QueryValueEx(k, entry_name)
+                    found_cmd = str(val or "")
+            except OSError:
+                return {"status": "error", "message": f"Item startup '{entry_name}' tidak ditemukan di HKCU Run."}
+        else:
+            folder = os.path.join(self.appdata, "Microsoft", "Windows", "Start Menu", "Programs", "Startup")
+            cand = os.path.join(folder, entry_name)
+            if not os.path.isfile(cand):
+                return {"status": "error", "message": f"File startup '{entry_name}' tidak ditemukan di Startup Folder."}
+            found_cmd = cand
+
+        if not enable and any(re.search(pat, f"{combined} {found_cmd.lower()}") for pat in STARTUP_CRITICAL_PATTERNS):
+            return {
+                "status": "error",
+                "message": "Item ini dilindungi sebagai komponen sistem/keamanan penting dan tidak bisa dinonaktifkan dari sini.",
+            }
+
+        approved_path = self.STARTUP_APPROVED_PATHS[("HKCU", kind)][1]
+        if enable:
+            blob = b"\x02\x00\x00\x00" + (b"\x00" * 8)
+        else:
+            filetime = int((time.time() + 11644473600.0) * 10000000.0)
+            blob = b"\x03\x00\x00\x00" + struct.pack("<Q", filetime)
+
+        try:
+            with winreg.CreateKeyEx(
+                winreg.HKEY_CURRENT_USER,
+                approved_path,
+                0,
+                winreg.KEY_SET_VALUE,
+            ) as reg_key:
+                winreg.SetValueEx(reg_key, entry_name, 0, winreg.REG_BINARY, blob)
+            return {
+                "status": "success",
+                "name": entry_name,
+                "kind": kind,
+                "enabled": bool(enable),
+                "message": f"Startup '{entry_name}' berhasil {'diaktifkan' if enable else 'dinonaktifkan'}.",
+            }
+        except OSError as e:
+            return {"status": "error", "message": f"Gagal mengubah status startup: {e}"}
+
+    @staticmethod
+    def open_windows_startup_settings() -> bool:
+        """Open Windows Startup Apps Settings."""
+        try:
+            os.startfile("ms-settings:startupapps")
+            return True
+        except Exception:
+            try:
+                subprocess.Popen(["taskmgr.exe", "/0", "/startup"])
                 return True
             except Exception:
                 return False

@@ -1,4 +1,5 @@
 import os
+import tempfile
 import time
 import unittest
 from unittest.mock import patch
@@ -9,6 +10,7 @@ from core.analyzer import (
     SafetyClassifier,
     UsageTelemetryEngine,
     SoftwareAnalyzer,
+    StartupAnalyzer,
     _extract_distinctive_tokens,
 )
 
@@ -129,6 +131,13 @@ class TestUsageTelemetryEngine(unittest.TestCase):
         never = eng.query_app_activity(keywords=["uninstallednever"], exe_names=["never.exe"])
         self.assertEqual(never["usage_level"], "unused")
 
+    def test_bam_records_elevate_recency_and_detail(self):
+        eng = self._make_engine()
+        eng.bam_records = {r"\device\harddiskvolume3\apps\blender\blender.exe": time.time() - 3600}
+        res = eng.query_app_activity(keywords=["blender"], exe_names=["blender.exe"])
+        self.assertIn("Tercatat BAM", res["usage_detail"])
+        self.assertEqual(res["usage_level"], "frequent")
+
 
 class TestSoftwareAnalyzerClassification(unittest.TestCase):
     def test_critical_runtime_protected_and_frequent_marked_risky(self):
@@ -204,6 +213,88 @@ class TestSoftwareAnalyzerClassification(unittest.TestCase):
         tokens2 = _extract_distinctive_tokens("DaVinci Resolve Control Panels")
         self.assertIn("davinci", tokens2)
         self.assertIn("resolve", tokens2)
+
+    def test_parse_appx_manifest_and_uwp_critical_protection(self):
+        xml_content = """<?xml version="1.0" encoding="utf-8"?>
+<Package xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10">
+  <Properties>
+    <DisplayName>My Cool Store Utility</DisplayName>
+    <PublisherDisplayName>Cool Soft Inc</PublisherDisplayName>
+  </Properties>
+  <Applications>
+    <Application Id="App" Executable="CoolUtil.exe" />
+  </Applications>
+</Package>"""
+        with tempfile.TemporaryDirectory() as tmpdir:
+            mpath = os.path.join(tmpdir, "AppxManifest.xml")
+            with open(mpath, "w", encoding="utf-8") as fh:
+                fh.write(xml_content)
+            parsed = SoftwareAnalyzer._parse_appx_manifest(mpath)
+        self.assertEqual(parsed["display_name"], "My Cool Store Utility")
+        self.assertEqual(parsed["publisher_display"], "Cool Soft Inc")
+        self.assertEqual(parsed["executable"], "CoolUtil.exe")
+
+        with patch.object(UsageTelemetryEngine, "refresh", return_value=None):
+            tel = UsageTelemetryEngine()
+        tel._cache_ts = time.time() + 9999
+        tel.running_exes = set()
+        tel.user_assist = []
+        tel.app_switched = {}
+        tel.app_launch = {}
+        tel.bam_records = {}
+        analyzer = SoftwareAnalyzer(telemetry=tel)
+        store_pkg = analyzer._enrich_software({
+            "id": "Microsoft.WindowsStore_8wekyb3d8bbwe",
+            "display_name": "Microsoft.WindowsStore",
+            "publisher": "Microsoft Corporation",
+            "version": "22401.0",
+            "install_date": "2025-01-01",
+            "install_ts": 0.0,
+            "install_location": "",
+            "icon_exe": "",
+            "uninstall_string": "",
+            "drive": "C:",
+            "on_drive_c": True,
+            "size_bytes": 40_000_000,
+            "size_formatted": "38.1 MB",
+            "is_pwa": False,
+            "source": "Microsoft Store (UWP)",
+        }, {})
+        self.assertEqual(store_pkg["safety"], "do_not_delete")
+
+
+class TestStartupAnalyzer(unittest.TestCase):
+    def test_extract_exe_and_classify_startup_safety(self):
+        self.assertEqual(
+            StartupAnalyzer._extract_exe_path('"C:\\Program Files\\Steam\\steam.exe" -silent'),
+            r"C:\Program Files\Steam\steam.exe",
+        )
+        with patch.object(UsageTelemetryEngine, "refresh", return_value=None):
+            tel = UsageTelemetryEngine()
+        tel._cache_ts = time.time() + 9999
+        tel.running_exes = set()
+        tel.user_assist = []
+        tel.app_switched = {}
+        tel.app_launch = {}
+        tel.bam_records = {}
+
+        st = StartupAnalyzer(telemetry=tel)
+        unused_act = tel.query_app_activity(keywords=["obscurelauncher"], exe_names=["obscure.exe"])
+
+        crit = st._classify_startup_item(
+            "SecurityHealth", r"%windir%\system32\SecurityHealthSystray.exe",
+            r"C:\Windows\system32\SecurityHealthSystray.exe", True, unused_act
+        )
+        self.assertEqual(crit["safety"], "do_not_delete")
+
+        bloat = st._classify_startup_item(
+            "ObscureLauncher", r'"C:\Apps\Obscure\obscure.exe" --tray',
+            r"C:\Apps\Obscure\obscure.exe", True, unused_act
+        )
+        self.assertEqual(bloat["safety"], "safe")
+
+        bad_toggle = st.toggle_hkcu_startup("Demo", "Run32", False)
+        self.assertEqual(bad_toggle["status"], "error")
 
 
 if __name__ == "__main__":

@@ -33,10 +33,14 @@ const state = {
     duplicateSelectedPaths: new Set(),
     duplicatesLoaded: false,
 
-    // Software Analyzer state
+    // Software Analyzer & Startup state
     softwareItems: [],
     softwareStats: null,
     softwareLoaded: false,
+    softwareSubTab: 'installed',
+    startupItems: [],
+    startupStats: null,
+    startupLoaded: false,
 
     // Dependencies & Storage state
     dependencies: [],
@@ -225,14 +229,21 @@ function initEventListeners() {
         document.getElementById('results-banner').classList.add('hidden');
     });
 
-    // Software Analyzer Events
+    // Software Analyzer & Startup Events
     document.getElementById('btn-scan-software').addEventListener('click', () => fetchSoftwareAnalysis(true));
     document.getElementById('btn-open-win-apps').addEventListener('click', () => openWindowsAppsSettings());
+    document.getElementById('btn-scan-startup').addEventListener('click', () => fetchStartupAnalysis(true));
+    document.getElementById('btn-open-win-startup').addEventListener('click', () => openWindowsStartupSettings());
     document.getElementById('sw-search-input').addEventListener('input', () => renderSoftwareTable());
     document.getElementById('sw-filter-drive').addEventListener('change', () => renderSoftwareTable());
+    document.getElementById('sw-filter-source').addEventListener('change', () => renderSoftwareTable());
     document.getElementById('sw-filter-safety').addEventListener('change', () => renderSoftwareTable());
     document.getElementById('sw-filter-usage').addEventListener('change', () => renderSoftwareTable());
     document.getElementById('sw-sort-by').addEventListener('change', () => renderSoftwareTable());
+    document.getElementById('startup-search-input').addEventListener('input', () => renderStartupTable());
+    document.getElementById('startup-filter-status').addEventListener('change', () => renderStartupTable());
+    document.getElementById('startup-filter-safety').addEventListener('change', () => renderStartupTable());
+    document.getElementById('startup-sort-by').addEventListener('change', () => renderStartupTable());
 
     // Large Files Events
     document.getElementById('btn-filter-large').addEventListener('click', () => fetchLargeFiles());
@@ -987,6 +998,8 @@ async function fetchSoftwareAnalysis(forceMsg = false) {
             document.getElementById('sw-stat-safe').textContent = st.safe_uninstall_count;
             document.getElementById('sw-stat-reclaim').textContent = `Potensi hemat C: ${st.reclaimable_c_formatted}`;
             document.getElementById('sw-stat-critical').textContent = st.critical_system_count;
+            const swSubCount = document.getElementById('sw-subtab-count');
+            if (swSubCount) swSubCount.textContent = st.total_apps;
         }
 
         renderSoftwareTable();
@@ -1010,6 +1023,8 @@ function renderSoftwareTable() {
 
     const query = (document.getElementById('sw-search-input').value || '').toLowerCase().trim();
     const driveFilter = document.getElementById('sw-filter-drive').value;
+    const sourceFilterEl = document.getElementById('sw-filter-source');
+    const sourceFilter = sourceFilterEl ? sourceFilterEl.value : 'all';
     const safetyFilter = document.getElementById('sw-filter-safety').value;
     const usageFilter = document.getElementById('sw-filter-usage').value;
     const sortBy = document.getElementById('sw-sort-by').value;
@@ -1027,6 +1042,9 @@ function renderSoftwareTable() {
         list = list.filter(sw => sw.on_drive_c);
     } else if (driveFilter === 'non_c') {
         list = list.filter(sw => !sw.on_drive_c);
+    }
+    if (sourceFilter !== 'all') {
+        list = list.filter(sw => (sw.source || 'Registry (Win32)') === sourceFilter);
     }
     if (safetyFilter !== 'all') {
         list = list.filter(sw => sw.safety === safetyFilter);
@@ -1068,7 +1086,10 @@ function renderSoftwareTable() {
                 ${list.map(sw => `
                     <tr>
                         <td>
-                            <div class="file-meta-name" title="${escapeHtml(sw.display_name)}">${escapeHtml(sw.display_name)}</div>
+                            <div class="file-meta-name" title="${escapeHtml(sw.display_name)}">
+                                ${escapeHtml(sw.display_name)}
+                                <span class="source-badge ${(sw.source || '').includes('Store') ? 'uwp' : 'win32'}">${(sw.source || '').includes('Store') ? 'Store UWP' : 'Win32'}</span>
+                            </div>
                             <div class="reason-subtext">
                                 ${escapeHtml(sw.publisher)} &bull; v${escapeHtml(sw.version)}
                                 ${sw.install_date !== '-' ? ` &bull; Instal: ${escapeHtml(sw.install_date)}` : ''}
@@ -1124,7 +1145,203 @@ async function openWindowsAppsSettings(appName = '') {
             showToast('Membuka Windows Installed Apps Settings...', 'info');
         }
     } catch (err) {
-        showToast('Gagal membuka Windows Apps Settings.', 'error');
+        showToast('Gagal membuka Windows Settings.', 'error');
+    }
+}
+
+window.switchSoftwareSubTab = function(tabName) {
+    state.softwareSubTab = tabName;
+    const isInstalled = tabName === 'installed';
+    document.getElementById('btn-sw-subtab-installed').classList.toggle('active', isInstalled);
+    document.getElementById('btn-sw-subtab-startup').classList.toggle('active', !isInstalled);
+    document.getElementById('sw-subview-installed').classList.toggle('hidden', !isInstalled);
+    document.getElementById('sw-subview-startup').classList.toggle('hidden', isInstalled);
+    document.getElementById('btn-scan-software').classList.toggle('hidden', !isInstalled);
+    document.getElementById('btn-open-win-apps').classList.toggle('hidden', !isInstalled);
+    document.getElementById('btn-scan-startup').classList.toggle('hidden', isInstalled);
+
+    if (!isInstalled && !state.startupLoaded) {
+        fetchStartupAnalysis();
+    }
+};
+
+window.quickFilterStartup = function(statusVal, safetyVal) {
+    document.getElementById('startup-filter-status').value = statusVal;
+    document.getElementById('startup-filter-safety').value = safetyVal;
+    renderStartupTable();
+};
+
+async function fetchStartupAnalysis(forceMsg = false) {
+    const tableWrap = document.getElementById('startup-table-wrap');
+    tableWrap.innerHTML = `<div class="loading-placeholder">⏳ Memindai Registry Run, Startup Folder &amp; status StartupApproved...</div>`;
+
+    try {
+        const res = await fetch('/api/startup');
+        const data = await res.json();
+        state.startupItems = data.items || [];
+        state.startupStats = data.stats || null;
+        state.startupLoaded = true;
+
+        if (state.startupStats) {
+            const st = state.startupStats;
+            document.getElementById('startup-stat-total').textContent = st.total_items;
+            document.getElementById('startup-stat-scopes').textContent = `${st.hkcu_count} User • ${st.hklm_count} System`;
+            document.getElementById('startup-stat-enabled').textContent = st.enabled_count;
+            document.getElementById('startup-stat-disabled').textContent = st.disabled_count;
+            document.getElementById('startup-stat-safe').textContent = st.safe_disable_count;
+            document.getElementById('startup-stat-critical').textContent = st.critical_count;
+            const badge = document.getElementById('startup-subtab-count');
+            if (badge) badge.textContent = st.total_items;
+        }
+
+        renderStartupTable();
+        if (forceMsg) {
+            showToast(`Analisis ${state.startupItems.length} program startup selesai (${data.scan_duration_sec}s).`, 'success');
+        }
+    } catch (err) {
+        tableWrap.innerHTML = `<div class="loading-placeholder">Gagal memuat daftar startup: ${escapeHtml(err.message)}</div>`;
+    }
+}
+
+function renderStartupTable() {
+    const tableWrap = document.getElementById('startup-table-wrap');
+    const badge = document.getElementById('startup-count-badge');
+
+    const query = (document.getElementById('startup-search-input').value || '').toLowerCase().trim();
+    const statusFilter = document.getElementById('startup-filter-status').value;
+    const safetyFilter = document.getElementById('startup-filter-safety').value;
+    const sortBy = document.getElementById('startup-sort-by').value;
+
+    let list = state.startupItems.slice();
+
+    if (query) {
+        list = list.filter(it =>
+            it.name.toLowerCase().includes(query) ||
+            (it.command && it.command.toLowerCase().includes(query)) ||
+            (it.safety_reason && it.safety_reason.toLowerCase().includes(query))
+        );
+    }
+    if (statusFilter === 'enabled') {
+        list = list.filter(it => it.enabled);
+    } else if (statusFilter === 'disabled') {
+        list = list.filter(it => !it.enabled);
+    }
+    if (safetyFilter !== 'all') {
+        list = list.filter(it => it.safety === safetyFilter);
+    }
+
+    list.sort((a, b) => {
+        if (sortBy === 'enabled_first') return (Number(b.enabled) - Number(a.enabled)) || ((b.safety_rank || 0) - (a.safety_rank || 0));
+        if (sortBy === 'usage_asc') return ((a.usage_rank || 0) - (b.usage_rank || 0)) || (Number(b.enabled) - Number(a.enabled));
+        if (sortBy === 'name_asc') return a.name.localeCompare(b.name);
+        return (Number(b.enabled) - Number(a.enabled)) || ((b.safety_rank || 0) - (a.safety_rank || 0)) || a.name.localeCompare(b.name);
+    });
+
+    badge.textContent = `${list.length} Startup`;
+
+    if (list.length === 0) {
+        tableWrap.innerHTML = `<div class="loading-placeholder">Tidak ada item startup yang cocok dengan filter tersebut.</div>`;
+        return;
+    }
+
+    tableWrap.innerHTML = `
+        <table class="items-table">
+            <thead>
+                <tr>
+                    <th>Program &amp; Lokasi Registry/Folder</th>
+                    <th style="width: 135px;">Status Boot</th>
+                    <th style="width: 215px;">Aktivitas Pemakaian</th>
+                    <th style="width: 245px;">Keamanan &amp; Rekomendasi</th>
+                    <th style="width: 155px; text-align: right;">Kontrol Startup</th>
+                </tr>
+            </thead>
+            <tbody>
+                ${list.map(it => `
+                    <tr>
+                        <td>
+                            <div class="file-meta-name" title="${escapeHtml(it.name)}">
+                                ${escapeHtml(it.name)}
+                                <span class="source-badge ${it.scope === 'HKCU' ? 'uwp' : 'win32'}">${escapeHtml(it.scope)} &bull; ${escapeHtml(it.kind)}</span>
+                            </div>
+                            <div class="startup-cmd-text" title="${escapeHtml(it.command)}">${escapeHtml(it.command)}</div>
+                            <div class="reason-subtext">${escapeHtml(it.location_label)}</div>
+                        </td>
+                        <td>
+                            <span class="startup-status-pill ${it.enabled ? 'enabled' : 'disabled'}">
+                                ${it.enabled ? '⚡ Aktif Boot' : '⏸️ Nonaktif'}
+                            </span>
+                        </td>
+                        <td>
+                            <span class="usage-pill ${it.usage_level}">
+                                ${it.usage_emoji} ${escapeHtml(it.usage_label)}
+                            </span>
+                            <div class="reason-subtext">${escapeHtml(it.usage_detail || '-')}</div>
+                        </td>
+                        <td>
+                            <span class="safety-pill ${it.safety}" title="${escapeHtml(it.impact_label || '')}">
+                                ${it.safety_emoji} ${escapeHtml(it.safety_label)}
+                            </span>
+                            <div class="reason-subtext">${escapeHtml(it.safety_reason || '')}</div>
+                        </td>
+                        <td>
+                            <div class="file-actions-cell">
+                                ${it.safety === 'do_not_delete' ? `
+                                    <span class="btn btn-xs btn-disabled-locked" title="Komponen sistem/driver vital — dilindungi">Dilindungi</span>
+                                ` : (it.can_toggle ? `
+                                    <button class="btn btn-xs ${it.enabled ? 'btn-outline-cyan' : 'btn-secondary'}"
+                                        data-name="${encodeURIComponent(it.name)}"
+                                        data-kind="${encodeURIComponent(it.kind)}"
+                                        data-enable="${it.enabled ? 'false' : 'true'}"
+                                        onclick="toggleStartupItemEncoded(this)"
+                                        title="${escapeHtml(it.impact_label || '')}">
+                                        ${it.enabled ? '⏸️ Nonaktifkan' : '▶️ Aktifkan'}
+                                    </button>
+                                ` : `
+                                    <button class="btn btn-xs btn-secondary" onclick="openWindowsStartupSettings()" title="Item HKLM sistem dikelola via Windows Startup Settings / Task Manager">
+                                        Task Mgr
+                                    </button>
+                                `)}
+                            </div>
+                        </td>
+                    </tr>
+                `).join('')}
+            </tbody>
+        </table>
+    `;
+}
+
+window.toggleStartupItemEncoded = async function(btn) {
+    const entryName = decodeURIComponent(btn.getAttribute('data-name') || '');
+    const kind = decodeURIComponent(btn.getAttribute('data-kind') || '');
+    const enable = btn.getAttribute('data-enable') === 'true';
+    btn.disabled = true;
+
+    try {
+        const res = await fetch('/api/startup/toggle', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ name: entryName, kind, enable }),
+        });
+        const data = await res.json();
+        if (res.ok && data.status === 'success') {
+            showToast(data.message, 'success');
+            await fetchStartupAnalysis(false);
+        } else {
+            showToast(data.message || 'Gagal mengubah status startup.', 'error');
+            btn.disabled = false;
+        }
+    } catch (err) {
+        showToast(`Error startup toggle: ${err.message}`, 'error');
+        btn.disabled = false;
+    }
+};
+
+async function openWindowsStartupSettings() {
+    try {
+        await fetch('/api/startup/open-settings', { method: 'POST' });
+        showToast('Membuka Windows Startup Apps Settings...', 'info');
+    } catch (err) {
+        showToast('Gagal membuka Windows Startup Settings.', 'error');
     }
 }
 

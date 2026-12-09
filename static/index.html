@@ -21,7 +21,7 @@
                     </svg>
                 </div>
                 <div>
-                    <div class="brand-title">DiskPurge <span class="accent-text">C:</span> <span class="version-pill">v3.4 Smart</span></div>
+                    <div class="brand-title">DiskPurge <span class="accent-text">C:</span> <span class="version-pill">v3.5 Smart</span></div>
                     <div class="brand-subtitle">Pemilah Keamanan Multi-Tier, Deteksi Frekuensi Pemakaian &amp; Optimizer Disk C:</div>
                 </div>
             </div>
@@ -278,6 +278,15 @@
             <!-- Secondary Toolbar: Safety, Usage, Sorting & Selective Check -->
             <section class="sorting-selection-bar">
                 <div class="sort-control-group">
+                    <span class="control-label">📦 Sumber:</span>
+                    <select id="sw-filter-source" class="custom-select">
+                        <option value="all">Semua (Win32 + Store)</option>
+                        <option value="Registry (Win32)">Desktop (Win32)</option>
+                        <option value="Microsoft Store (UWP)">Microsoft Store (UWP)</option>
+                    </select>
+                </div>
+
+                <div class="sort-control-group">
                     <span class="control-label">🛡️ Keamanan:</span>
                     <select id="select-safety-filter" class="custom-select safety-select" title="Pilah berdasarkan tingkat keamanan penghapusan">
                         <option value="all">Semua Tingkat Aman</option>
@@ -382,24 +391,41 @@
         </div>
 
         <!-- ================================================================= -->
-        <!-- VIEW 2: Software & Aplikasi Terpasang (Usage & Safety Analyzer)   -->
+        <!-- VIEW 2: Software & Aplikasi Terpasang + Startup Bloat Analyzer    -->
         <!-- ================================================================= -->
         <div id="view-software_analyzer" class="view-panel">
             <div class="panel-header-box">
                 <div>
-                    <h2 class="panel-title">📱 Analisis Software Terpasang: Sering Dipakai vs Aman Di-uninstall</h2>
-                    <p class="panel-subtitle">Mendeteksi aktivitas nyata software Anda dari Windows Telemetry (UserAssist, AppSwitched &amp; Proses Aktif) serta melindungi runtime/driver vital.</p>
+                    <h2 class="panel-title">📱 Analisis Software, Store Apps &amp; Startup Boot Analyzer</h2>
+                    <p class="panel-subtitle">Mendeteksi aktivitas nyata software Win32 &amp; Microsoft Store (UserAssist, AppSwitched, BAM &amp; Proses Aktif) serta memantau beban Startup Windows.</p>
                 </div>
                 <div class="large-filter-controls">
                     <button id="btn-open-win-apps" class="btn btn-secondary btn-sm" title="Buka menu Installed Apps resmi Windows untuk uninstall aman">
                         ⚙️ Buka Windows Apps Settings
                     </button>
+                    <button id="btn-open-win-startup" class="btn btn-secondary btn-sm" title="Buka menu Startup Apps resmi Windows">
+                        🚀 Buka Windows Startup
+                    </button>
                     <button id="btn-scan-software" class="btn btn-primary btn-sm">
                         🔄 Scan Ulang Software
+                    </button>
+                    <button id="btn-scan-startup" class="btn btn-primary btn-sm hidden">
+                        🔄 Scan Ulang Startup
                     </button>
                 </div>
             </div>
 
+            <!-- Sub-view Switcher -->
+            <div class="subtab-bar">
+                <button id="btn-sw-subtab-installed" class="subtab-btn active" onclick="switchSoftwareSubTab('installed')">
+                    📱 Aplikasi Terpasang &amp; Store <span id="sw-subtab-count" class="badge badge-neutral">--</span>
+                </button>
+                <button id="btn-sw-subtab-startup" class="subtab-btn" onclick="switchSoftwareSubTab('startup')">
+                    🚀 Startup &amp; Bloat Analyzer <span id="startup-subtab-count" class="badge badge-neutral">--</span>
+                </button>
+            </div>
+
+            <div id="sw-subview-installed">
             <!-- Software Summary KPI Cards -->
             <section class="software-kpi-grid">
                 <div class="kpi-mini-card" onclick="quickFilterSoftware('all', 'all')">
@@ -445,6 +471,15 @@
                         <option value="all">Semua Drive</option>
                         <option value="C:">Hanya Drive C:</option>
                         <option value="non_c">Selain Drive C:</option>
+                    </select>
+                </div>
+
+                <div class="sort-control-group">
+                    <span class="control-label">📦 Sumber:</span>
+                    <select id="sw-filter-source" class="custom-select">
+                        <option value="all">Semua (Win32 + Store)</option>
+                        <option value="Registry (Win32)">Desktop (Win32)</option>
+                        <option value="Microsoft Store (UWP)">Microsoft Store (UWP)</option>
                     </select>
                 </div>
 
@@ -501,6 +536,96 @@
                     <div class="loading-placeholder">Membaca daftar software dan telemetri Windows...</div>
                 </div>
             </div>
+            </div>
+
+            <!-- Sub-view 2B: Startup & Bloat Analyzer -->
+            <div id="sw-subview-startup" class="hidden">
+                <section class="software-kpi-grid">
+                    <div class="kpi-mini-card" onclick="quickFilterStartup('all', 'all')">
+                        <div class="kpi-mini-label">Total Item Startup</div>
+                        <div id="startup-stat-total" class="kpi-mini-val">--</div>
+                        <div id="startup-stat-scopes" class="kpi-mini-sub">-- User &bull; -- System</div>
+                    </div>
+                    <div class="kpi-mini-card frequent" onclick="quickFilterStartup('enabled', 'all')">
+                        <div class="kpi-mini-label">⚡ Aktif Saat Boot</div>
+                        <div id="startup-stat-enabled" class="kpi-mini-val">--</div>
+                        <div class="kpi-mini-sub">Berjalan saat Windows menyala</div>
+                    </div>
+                    <div class="kpi-mini-card dormant" onclick="quickFilterStartup('disabled', 'all')">
+                        <div class="kpi-mini-label">⏸️ Sudah Dinonaktifkan</div>
+                        <div id="startup-stat-disabled" class="kpi-mini-val">--</div>
+                        <div class="kpi-mini-sub">Tidak membebani proses boot</div>
+                    </div>
+                    <div class="kpi-mini-card safe" onclick="quickFilterStartup('enabled', 'safe')">
+                        <div class="kpi-mini-label">🔵 Kandidat Nonaktif Aman</div>
+                        <div id="startup-stat-safe" class="kpi-mini-val">--</div>
+                        <div class="kpi-mini-sub">Hemat RAM &amp; waktu booting</div>
+                    </div>
+                    <div class="kpi-mini-card protected" onclick="quickFilterStartup('all', 'do_not_delete')">
+                        <div class="kpi-mini-label">🔴 Sistem / Keamanan</div>
+                        <div id="startup-stat-critical" class="kpi-mini-val">--</div>
+                        <div class="kpi-mini-sub">Dilindungi (tetap aktif)</div>
+                    </div>
+                </section>
+
+                <section class="sorting-selection-bar">
+                    <div class="search-box" style="width: 240px;">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" class="search-icon">
+                            <circle cx="11" cy="11" r="8"></circle>
+                            <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
+                        </svg>
+                        <input type="text" id="startup-search-input" placeholder="Cari program startup / path...">
+                    </div>
+
+                    <div class="sort-control-group">
+                        <span class="control-label">⚡ Status Boot:</span>
+                        <select id="startup-filter-status" class="custom-select">
+                            <option value="all">Semua Status</option>
+                            <option value="enabled">⚡ Aktif Saat Boot</option>
+                            <option value="disabled">⏸️ Dinonaktifkan</option>
+                        </select>
+                    </div>
+
+                    <div class="sort-control-group">
+                        <span class="control-label">🛡️ Keamanan:</span>
+                        <select id="startup-filter-safety" class="custom-select safety-select">
+                            <option value="all">Semua Tingkat</option>
+                            <option value="safe">🔵 Aman Dinonaktifkan</option>
+                            <option value="caution">🟡 Perlu Review</option>
+                            <option value="do_not_delete">🔴 Sistem / Jangan Ubah</option>
+                        </select>
+                    </div>
+
+                    <div class="sort-control-group">
+                        <span class="control-label">📶 Urutkan:</span>
+                        <select id="startup-sort-by" class="custom-select sort-select">
+                            <option value="recommended">💡 Rekomendasi Nonaktif</option>
+                            <option value="enabled_first">⚡ Aktif Teratas</option>
+                            <option value="usage_asc">🕸️ Paling Jarang Dipakai</option>
+                            <option value="name_asc">🔤 Nama A-Z</option>
+                        </select>
+                    </div>
+                </section>
+
+                <div class="info-alert">
+                    <span class="alert-icon">🚀</span>
+                    <div class="alert-text">
+                        <strong>Safe Startup Toggle:</strong> Menonaktifkan item startup HKCU menggunakan flag resmi Windows <code>StartupApproved</code> (sama seperti Task Manager) sehingga entri aplikasi <strong>tidak dihapus</strong> dan dapat diaktifkan kembali kapan saja. Item tingkat sistem/driver (🔴) dilindungi agar PC tetap aman.
+                    </div>
+                </div>
+
+                <div class="card">
+                    <div class="card-header">
+                        <div class="card-title-wrap">
+                            <span>Daftar Program Startup Windows &amp; Dampak Boot</span>
+                        </div>
+                        <span id="startup-count-badge" class="badge badge-neutral">0 Startup</span>
+                    </div>
+                    <div id="startup-table-wrap" class="cat-items-wrapper expanded" style="max-height: 620px;">
+                        <div class="loading-placeholder">Membaca Registry Run, Startup Folder &amp; StartupApproved...</div>
+                    </div>
+                </div>
+            </div>
         </div>
 
         <!-- ================================================================= -->
@@ -542,6 +667,15 @@
                         <option value="archive">Arsip (.zip, .rar, .7z)</option>
                         <option value="video">Video (.mp4, .mkv)</option>
                         <option value="document">Dokumen / Project</option>
+                    </select>
+                </div>
+
+                <div class="sort-control-group">
+                    <span class="control-label">📦 Sumber:</span>
+                    <select id="sw-filter-source" class="custom-select">
+                        <option value="all">Semua (Win32 + Store)</option>
+                        <option value="Registry (Win32)">Desktop (Win32)</option>
+                        <option value="Microsoft Store (UWP)">Microsoft Store (UWP)</option>
                     </select>
                 </div>
 

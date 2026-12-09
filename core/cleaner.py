@@ -21,6 +21,7 @@ from core.analyzer import (
     UsageTelemetryEngine,
     SafetyClassifier,
     SoftwareAnalyzer,
+    StartupAnalyzer,
     _format_age,
 )
 from core.duplicates import DuplicateScanner
@@ -718,6 +719,7 @@ class JunkScanner:
         self.programdata = os.environ.get("PROGRAMDATA", "C:\\ProgramData")
         self.telemetry = UsageTelemetryEngine()
         self.software_analyzer = SoftwareAnalyzer(telemetry=self.telemetry)
+        self.startup_analyzer = StartupAnalyzer(telemetry=self.telemetry)
 
     @staticmethod
     def _discover_browser_cache_paths(user_data_dir: str, include_service_worker: bool = True) -> List[str]:

@@ -22,6 +22,7 @@ sys.path.insert(0, str(BASE_DIR))
 from core.cleaner import (
     JunkScanner,
     SoftwareAnalyzer,
+    StartupAnalyzer,
     DuplicateScanner,
     get_disk_c_info,
     get_recycle_bin_info,
@@ -115,6 +116,12 @@ class CleanerHTTPHandler(BaseHTTPRequestHandler):
             self.send_json(res, is_head=is_head)
             return
 
+        # API: Startup Bloat & Telemetry Analysis
+        if path == "/api/startup":
+            res = scanner.startup_analyzer.scan_startup_items()
+            self.send_json(res, is_head=is_head)
+            return
+
         # API: Duplicate File Finder (3-stage SHA-256)
         if path == "/api/scan-duplicates":
             try:
@@ -156,7 +163,7 @@ class CleanerHTTPHandler(BaseHTTPRequestHandler):
 
         # API: Health Check
         if path == "/api/ping":
-            self.send_json({"status": "pong", "version": "3.4.0", "is_admin": is_admin()}, is_head=is_head)
+            self.send_json({"status": "pong", "version": "3.5.0", "is_admin": is_admin()}, is_head=is_head)
             return
 
         # Static files serving
@@ -265,6 +272,21 @@ class CleanerHTTPHandler(BaseHTTPRequestHandler):
         # API: Open Windows Apps & Features Settings for safe official software uninstall
         if path == "/api/software/open-apps-settings":
             opened = SoftwareAnalyzer.open_windows_apps_settings()
+            self.send_json({"status": "success" if opened else "failed", "opened": opened})
+            return
+
+        # API: Startup Apps - Toggle HKCU StartupApproved state or open Windows Startup settings
+        if path == "/api/startup/toggle":
+            entry_name = str(payload.get("name", "") or "").strip()
+            kind = str(payload.get("kind", "") or "").strip()
+            enable = bool(payload.get("enable", False))
+            res = scanner.startup_analyzer.toggle_hkcu_startup(entry_name, kind, enable)
+            status_code = 200 if res.get("status") == "success" else 400
+            self.send_json(res, status_code=status_code)
+            return
+
+        if path == "/api/startup/open-settings":
+            opened = StartupAnalyzer.open_windows_startup_settings()
             self.send_json({"status": "success" if opened else "failed", "opened": opened})
             return
 

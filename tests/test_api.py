@@ -48,7 +48,7 @@ class TestHTTPAPI(unittest.TestCase):
         self.assertEqual(code, 200)
         payload = json.loads(body)
         self.assertEqual(payload["status"], "pong")
-        self.assertEqual(payload["version"], "3.4.0")
+        self.assertEqual(payload["version"], "3.5.0")
 
         code, body = _invoke_handler("GET", "/api/disk")
         self.assertEqual(code, 200)
@@ -133,6 +133,19 @@ class TestHTTPAPI(unittest.TestCase):
             safety_filter="safe",
             usage_filter="dormant",
         )
+
+    def test_startup_endpoints_and_toggle_forwarding(self):
+        with patch.object(app.scanner.startup_analyzer, "scan_startup_items", return_value={"status": "success", "items": []}) as m_scan:
+            code, body = _invoke_handler("GET", "/api/startup")
+        self.assertEqual(code, 200)
+        self.assertEqual(json.loads(body)["status"], "success")
+        m_scan.assert_called_once()
+
+        with patch.object(app.scanner.startup_analyzer, "toggle_hkcu_startup", return_value={"status": "success", "enabled": False}) as m_tog:
+            code, body = _invoke_handler("POST", "/api/startup/toggle", {"name": "Steam", "kind": "Run", "enable": False})
+        self.assertEqual(code, 200)
+        self.assertFalse(json.loads(body)["enabled"])
+        m_tog.assert_called_once_with("Steam", "Run", False)
 
 
 if __name__ == "__main__":
