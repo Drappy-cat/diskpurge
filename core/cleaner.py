@@ -110,6 +110,50 @@ def get_recycle_bin_info() -> Dict[str, Any]:
     return {"items": 0, "size_bytes": 0, "size_mb": 0, "size_gb": 0, "size_formatted": "0 B"}
 
 
+class SHFILEOPSTRUCTW(ctypes.Structure):
+    _fields_ = [
+        ("hwnd", wintypes.HWND),
+        ("wFunc", wintypes.UINT),
+        ("pFrom", wintypes.LPCWSTR),
+        ("pTo", wintypes.LPCWSTR),
+        ("fFlags", ctypes.c_uint16),
+        ("fAnyOperationsAborted", wintypes.BOOL),
+        ("hNameMappings", wintypes.LPVOID),
+        ("lpszProgressTitle", wintypes.LPCWSTR),
+    ]
+
+
+def send_to_recycle_bin(path: str) -> Tuple[bool, str]:
+    """
+    Safely move a file or folder to the Windows Recycle Bin using SHFileOperationW
+    (FO_DELETE + FOF_ALLOWUNDO) so the user can restore it if needed.
+    Returns (success, error_message).
+    """
+    try:
+        if not path or not os.path.exists(path):
+            return False, "Path tidak ditemukan"
+        norm = os.path.abspath(os.path.normpath(path))
+        # Double-null terminated buffer required by SHFileOperationW
+        p_from_buf = ctypes.create_unicode_buffer(norm + "\0")
+        op = SHFILEOPSTRUCTW()
+        op.hwnd = None
+        op.wFunc = 0x0003  # FO_DELETE
+        op.pFrom = ctypes.cast(p_from_buf, wintypes.LPCWSTR)
+        op.pTo = None
+        # FOF_SILENT (0x0004) | FOF_NOCONFIRMATION (0x0010) | FOF_ALLOWUNDO (0x0040) | FOF_NOERRORUI (0x0400)
+        op.fFlags = 0x0004 | 0x0010 | 0x0040 | 0x0400
+        op.fAnyOperationsAborted = False
+        op.hNameMappings = None
+        op.lpszProgressTitle = None
+
+        res = ctypes.windll.shell32.SHFileOperationW(ctypes.byref(op))
+        if res == 0 and not op.fAnyOperationsAborted:
+            return True, ""
+        return False, f"SHFileOperationW error code {res}"
+    except Exception as e:
+        return False, str(e)
+
+
 def empty_recycle_bin(drive: str = "C:\\") -> bool:
     """Empty Windows Recycle Bin without prompt or sound."""
     try:
@@ -1585,9 +1629,34 @@ class JunkScanner:
 
         return True, ""
 
-    def delete_items(self, item_paths: List[str], dry_run: bool = False) -> Dict[str, Any]:
+    @staticmethod
+    def _delete_single_entry(path: str, is_dir: bool, move_to_recycle: bool) -> Tuple[bool, bool, str]:
         """
-        Safely delete specific file paths or directories.
+        Execute physical deletion or Recycle Bin move for a validated path.
+        Returns (deleted_ok, skipped_due_to_lock, error_message).
+        """
+        if move_to_recycle:
+            ok, err = send_to_recycle_bin(path)
+            if ok:
+                return True, False, ""
+            return False, True, err
+
+        try:
+            if is_dir:
+                shutil.rmtree(path, ignore_errors=True)
+            else:
+                os.remove(path)
+            return True, False, ""
+        except PermissionError:
+            return False, True, ""
+        except FileNotFoundError:
+            return False, False, ""
+        except Exception as e:
+            return False, False, str(e)
+
+    def delete_items(self, item_paths: List[str], dry_run: bool = False, move_to_recycle: bool = False) -> Dict[str, Any]:
+        """
+        Safely delete specific file paths or directories, or move them to Recycle Bin.
         Guarantees Windows stability by strictly forbidding critical system paths.
         Handles locked files gracefully, skips them without crashing.
         """
@@ -1613,48 +1682,60 @@ class JunkScanner:
                 skipped_count += 1
                 continue
 
+            is_dir = os.path.isdir(p)
+            sz = 0
             try:
-                if os.path.isfile(p):
+                if is_dir:
+                    for root, _, files in os.walk(p):
+                        for f in files:
+                            try:
+                                sz += os.path.getsize(os.path.join(root, f))
+                            except OSError:
+                                pass
+                else:
                     sz = os.path.getsize(p)
-                    if not dry_run:
-                        os.remove(p)
-                    freed_bytes += sz
-                    deleted_count += 1
-                elif os.path.isdir(p):
-                    sz = 0
-                    try:
-                        for root, dirs, files in os.walk(p):
-                            for f in files:
-                                try:
-                                    sz += os.path.getsize(os.path.join(root, f))
-                                except OSError:
-                                    pass
-                    except OSError:
-                        pass
+            except OSError:
+                pass
 
-                    if not dry_run:
-                        shutil.rmtree(p, ignore_errors=True)
-                    freed_bytes += sz
-                    deleted_count += 1
-            except PermissionError:
+            if dry_run:
+                freed_bytes += sz
+                deleted_count += 1
+                continue
+
+            ok, skipped, err = self._delete_single_entry(p, is_dir=is_dir, move_to_recycle=move_to_recycle)
+            if ok:
+                freed_bytes += sz
+                deleted_count += 1
+            elif skipped:
                 skipped_count += 1
-            except Exception as e:
-                errors.append(f"Gagal menghapus {os.path.basename(p)}: {str(e)}")
+                if err and not move_to_recycle:
+                    errors.append(f"Dilewati ({os.path.basename(p)}): {err}")
+            elif err:
+                errors.append(f"Gagal menghapus {os.path.basename(p)}: {err}")
 
         return {
             "status": "success",
             "dry_run": dry_run,
+            "move_to_recycle": move_to_recycle,
+            "delete_mode": "recycle" if move_to_recycle else "permanent",
             "deleted_count": deleted_count,
             "skipped_count": skipped_count,
             "freed_bytes": freed_bytes,
             "freed_formatted": self.format_size(freed_bytes),
             "errors": errors[:25],
-            "new_disk_info": get_disk_c_info()
+            "new_disk_info": get_disk_c_info(),
+            "new_recycle_bin": get_recycle_bin_info(),
         }
 
-    def delete_category(self, category_id: str, dry_run: bool = False, min_age_days: int = 0) -> Dict[str, Any]:
+    def delete_category(
+        self,
+        category_id: str,
+        dry_run: bool = False,
+        min_age_days: int = 0,
+        move_to_recycle: bool = False,
+    ) -> Dict[str, Any]:
         """
-        Delete items in a category safely.
+        Delete items in a category safely (permanently or moved to Recycle Bin).
         - Respects `file_filter` (e.g., thumbcache_* only in Windows\\Explorer!).
         - Handles single-file paths (e.g., MEMORY.DMP).
         - Supports `min_age_days` (e.g., 30) to clean ONLY dormant/old files while keeping recent cache!
@@ -1667,7 +1748,8 @@ class JunkScanner:
                 "status": "success",
                 "category_id": "recycle_bin",
                 "message": "Recycle Bin telah dikosongkan.",
-                "new_disk_info": get_disk_c_info()
+                "new_disk_info": get_disk_c_info(),
+                "new_recycle_bin": get_recycle_bin_info(),
             }
 
         if category_id not in targets:
@@ -1708,17 +1790,23 @@ class JunkScanner:
                                     continue
                                 st = entry.stat(follow_symlinks=False)
                                 if st.st_mtime <= cutoff_ts:
-                                    if not dry_run:
-                                        os.remove(entry.path)
-                                    freed_bytes += st.st_size
-                                    deleted_count += 1
+                                    if dry_run:
+                                        freed_bytes += st.st_size
+                                        deleted_count += 1
+                                    else:
+                                        ok, skipped, _ = self._delete_single_entry(entry.path, False, move_to_recycle)
+                                        if ok:
+                                            freed_bytes += st.st_size
+                                            deleted_count += 1
+                                        elif skipped:
+                                            skipped_count += 1
                                 else:
                                     skipped_count += 1
                             elif entry.is_dir(follow_symlinks=False):
                                 _clean_recursive_aged(entry.path, depth + 1, max_d)
                                 if not dry_run and not file_filter:
                                     try:
-                                        os.rmdir(entry.path)  # Remove only if now empty
+                                        os.rmdir(entry.path)
                                     except OSError:
                                         pass
                         except (PermissionError, OSError):
@@ -1734,10 +1822,16 @@ class JunkScanner:
                 try:
                     st = os.stat(base_path)
                     if st.st_mtime <= cutoff_ts:
-                        if not dry_run:
-                            os.remove(base_path)
-                        freed_bytes += st.st_size
-                        deleted_count += 1
+                        if dry_run:
+                            freed_bytes += st.st_size
+                            deleted_count += 1
+                        else:
+                            ok, skipped, _ = self._delete_single_entry(base_path, False, move_to_recycle)
+                            if ok:
+                                freed_bytes += st.st_size
+                                deleted_count += 1
+                            elif skipped:
+                                skipped_count += 1
                     else:
                         skipped_count += 1
                 except (PermissionError, OSError):
@@ -1753,16 +1847,28 @@ class JunkScanner:
                             try:
                                 if entry.is_file(follow_symlinks=False):
                                     sz = entry.stat(follow_symlinks=False).st_size
-                                    if not dry_run:
-                                        os.remove(entry.path)
-                                    freed_bytes += sz
-                                    deleted_count += 1
+                                    if dry_run:
+                                        freed_bytes += sz
+                                        deleted_count += 1
+                                    else:
+                                        ok, skipped, _ = self._delete_single_entry(entry.path, False, move_to_recycle)
+                                        if ok:
+                                            freed_bytes += sz
+                                            deleted_count += 1
+                                        elif skipped:
+                                            skipped_count += 1
                                 elif entry.is_dir(follow_symlinks=False):
                                     sz = _dir_size(entry.path)
-                                    if not dry_run:
-                                        shutil.rmtree(entry.path, ignore_errors=True)
-                                    freed_bytes += sz
-                                    deleted_count += 1
+                                    if dry_run:
+                                        freed_bytes += sz
+                                        deleted_count += 1
+                                    else:
+                                        ok, skipped, _ = self._delete_single_entry(entry.path, True, move_to_recycle)
+                                        if ok:
+                                            freed_bytes += sz
+                                            deleted_count += 1
+                                        elif skipped:
+                                            skipped_count += 1
                             except (PermissionError, OSError):
                                 skipped_count += 1
                 except (PermissionError, OSError):
@@ -1773,11 +1879,14 @@ class JunkScanner:
             "category_id": category_id,
             "dry_run": dry_run,
             "min_age_days": min_age_days,
+            "move_to_recycle": move_to_recycle,
+            "delete_mode": "recycle" if move_to_recycle else "permanent",
             "deleted_count": deleted_count,
             "skipped_count": skipped_count,
             "freed_bytes": freed_bytes,
             "freed_formatted": self.format_size(freed_bytes),
-            "new_disk_info": get_disk_c_info()
+            "new_disk_info": get_disk_c_info(),
+            "new_recycle_bin": get_recycle_bin_info(),
         }
 
     @staticmethod

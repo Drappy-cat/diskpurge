@@ -48,7 +48,7 @@ class TestHTTPAPI(unittest.TestCase):
         self.assertEqual(code, 200)
         payload = json.loads(body)
         self.assertEqual(payload["status"], "pong")
-        self.assertEqual(payload["version"], "3.1.0")
+        self.assertEqual(payload["version"], "3.2.0")
 
         code, body = _invoke_handler("GET", "/api/disk")
         self.assertEqual(code, 200)
@@ -90,7 +90,18 @@ class TestHTTPAPI(unittest.TestCase):
                 {"category_id": "npm_cache", "dry_run": True, "min_age_days": 30},
             )
         self.assertEqual(code, 200)
-        mocked.assert_called_once_with("npm_cache", dry_run=True, min_age_days=30)
+        mocked.assert_called_once_with("npm_cache", dry_run=True, min_age_days=30, move_to_recycle=False)
+
+    def test_delete_items_forwards_move_to_recycle(self):
+        with patch.object(app.scanner, "delete_items", return_value={"status": "success", "delete_mode": "recycle"}) as mocked:
+            code, body = _invoke_handler(
+                "POST",
+                "/api/delete-items",
+                {"paths": [r"C:\Temp\demo.tmp"], "dry_run": False, "move_to_recycle": True},
+            )
+        self.assertEqual(code, 200)
+        self.assertEqual(json.loads(body)["delete_mode"], "recycle")
+        mocked.assert_called_once_with([r"C:\Temp\demo.tmp"], dry_run=False, move_to_recycle=True)
 
     def test_scan_large_forwards_safety_and_usage_filters(self):
         with patch.object(app.scanner, "scan_large_files", return_value={"items": [], "total_files": 0}) as mocked:

@@ -140,6 +140,22 @@ class TestJunkScannerSafetyAndCleaning(unittest.TestCase):
         self.assertEqual(JunkScanner.format_size(5 * 1024 * 1024), "5.0 MB")
         self.assertEqual(JunkScanner.format_size(2 * 1024 * 1024 * 1024), "2.00 GB")
 
+    def test_delete_items_move_to_recycle_uses_shell_and_blocks_system_paths(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            f1 = os.path.join(tmpdir, "doc_old.zip")
+            with open(f1, "wb") as fp:
+                fp.write(b"r" * 4096)
+
+            with patch("core.cleaner.send_to_recycle_bin", return_value=(True, "")) as mock_recycle:
+                res = self.scanner.delete_items([f1, r"C:\Windows\System32"], dry_run=False, move_to_recycle=True)
+
+            mock_recycle.assert_called_once_with(f1)
+            self.assertEqual(res["delete_mode"], "recycle")
+            self.assertEqual(res["deleted_count"], 1)
+            self.assertEqual(res["skipped_count"], 1)
+            self.assertEqual(res["freed_bytes"], 4096)
+            self.assertIn("new_recycle_bin", res)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -21,7 +21,7 @@
                     </svg>
                 </div>
                 <div>
-                    <div class="brand-title">DiskPurge <span class="accent-text">C:</span> <span class="version-pill">v3.0 Smart</span></div>
+                    <div class="brand-title">DiskPurge <span class="accent-text">C:</span> <span class="version-pill">v3.2 Smart</span></div>
                     <div class="brand-subtitle">Pemilah Keamanan Multi-Tier, Deteksi Frekuensi Pemakaian &amp; Optimizer Disk C:</div>
                 </div>
             </div>
@@ -801,6 +801,26 @@
                 </div>
 
                 <div id="modal-safety-breakdown" class="modal-safety-breakdown hidden"></div>
+
+                <div class="delete-mode-selector">
+                    <div class="delete-mode-title">Pilih Metode Penghapusan:</div>
+                    <div class="delete-mode-options">
+                        <label class="delete-mode-option">
+                            <input type="radio" name="modal-delete-mode" value="recycle">
+                            <div class="mode-card-content">
+                                <strong>🗑️ Pindah ke Recycle Bin (Bisa Di-restore)</strong>
+                                <small>Aman jika ingin mengembalikan file sewaktu-waktu (ruang C: baru bebas setelah Bin dikosongkan)</small>
+                            </div>
+                        </label>
+                        <label class="delete-mode-option">
+                            <input type="radio" name="modal-delete-mode" value="permanent" checked>
+                            <div class="mode-card-content">
+                                <strong>⚡ Hapus Permanen (Bebaskan Disk Seketika)</strong>
+                                <small>Cocok untuk cache &amp; temp aman agar kapasitas Disk C: langsung bertambah</small>
+                            </div>
+                        </label>
+                    </div>
+                </div>
 
                 <div class="dry-run-checkbox-wrap">
                     <label class="checkbox-container">

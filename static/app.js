@@ -37,8 +37,9 @@ const state = {
     dependencies: [],
     storageData: null,
 
-    // Pending modal action target: 'junk' | 'large'
+    // Pending modal action target: 'junk' | 'large' | 'single_large'
     pendingCleanTarget: 'junk',
+    pendingSingleItem: null,
 };
 
 const CATEGORY_ICONS = {
@@ -207,6 +208,10 @@ function initEventListeners() {
     document.getElementById('btn-modal-close').addEventListener('click', () => closeConfirmModal());
     document.getElementById('btn-modal-cancel').addEventListener('click', () => closeConfirmModal());
     document.getElementById('btn-modal-confirm').addEventListener('click', () => executeClean());
+    document.getElementById('modal-dry-run-chk').addEventListener('change', () => updateModalConfirmLabel());
+    document.querySelectorAll('input[name="modal-delete-mode"]').forEach(r => {
+        r.addEventListener('change', () => updateModalConfirmLabel());
+    });
     document.getElementById('btn-dismiss-results').addEventListener('click', () => {
         document.getElementById('results-banner').classList.add('hidden');
     });
@@ -1454,38 +1459,69 @@ async function elevateToAdmin() {
 // Confirmation Modal & Safe Deletion Execution
 // =========================================================================
 
-function openConfirmModal(source = 'junk') {
+function updateModalConfirmLabel() {
+    const dryRun = document.getElementById('modal-dry-run-chk').checked;
+    const modeRadio = document.querySelector('input[name="modal-delete-mode"]:checked');
+    const mode = modeRadio ? modeRadio.value : 'permanent';
+    const btn = document.getElementById('btn-modal-confirm');
+    if (dryRun) {
+        btn.textContent = 'Jalankan Simulasi (Dry Run)';
+    } else if (mode === 'recycle') {
+        btn.textContent = 'Pindah ke Recycle Bin';
+    } else {
+        btn.textContent = 'Hapus Permanen Sekarang';
+    }
+}
+
+function openConfirmModal(source = 'junk', singleItem = null) {
     state.pendingCleanTarget = source;
-    const pathSet = source === 'large' ? state.largeSelectedPaths : state.selectedPaths;
-    if (pathSet.size === 0) return;
+    state.pendingSingleItem = singleItem;
 
     let totalBytes = 0;
+    let itemCount = 0;
     const counts = { very_safe: 0, safe: 0, caution: 0, risky: 0 };
 
-    if (source === 'large') {
-        for (const lf of state.largeFiles) {
-            if (pathSet.has(lf.path)) {
-                totalBytes += lf.size_bytes;
-                if (counts[lf.safety] !== undefined) counts[lf.safety]++;
-            }
-        }
+    if (singleItem) {
+        itemCount = 1;
+        totalBytes = singleItem.size_bytes || 0;
+        const s = singleItem.safety || 'caution';
+        if (counts[s] !== undefined) counts[s]++;
     } else {
-        for (const [, cat] of Object.entries(state.categories)) {
-            for (const item of (cat.items || [])) {
-                if (pathSet.has(item.path)) {
-                    totalBytes += item.size_bytes;
-                    const s = item.safety || cat.safety || 'safe';
-                    if (counts[s] !== undefined) counts[s]++;
+        const pathSet = source === 'large' ? state.largeSelectedPaths : state.selectedPaths;
+        if (pathSet.size === 0) return;
+        itemCount = pathSet.size;
+
+        if (source === 'large') {
+            for (const lf of state.largeFiles) {
+                if (pathSet.has(lf.path)) {
+                    totalBytes += lf.size_bytes;
+                    if (counts[lf.safety] !== undefined) counts[lf.safety]++;
+                }
+            }
+        } else {
+            for (const [, cat] of Object.entries(state.categories)) {
+                for (const item of (cat.items || [])) {
+                    if (pathSet.has(item.path)) {
+                        totalBytes += item.size_bytes;
+                        const s = item.safety || cat.safety || 'safe';
+                        if (counts[s] !== undefined) counts[s]++;
+                    }
                 }
             }
         }
     }
 
-    document.getElementById('modal-files-count').textContent = `${pathSet.size.toLocaleString()} Item`;
+    document.getElementById('modal-files-count').textContent = `${itemCount.toLocaleString()} Item`;
     document.getElementById('modal-files-size').textContent = formatBytes(totalBytes);
-    document.getElementById('modal-summary-text').textContent =
-        `Apakah Anda yakin ingin membersihkan ${pathSet.size.toLocaleString()} item terpilih?`;
+    document.getElementById('modal-summary-text').textContent = singleItem
+        ? `Apakah Anda yakin ingin membersihkan "${singleItem.name}"?`
+        : `Apakah Anda yakin ingin membersihkan ${itemCount.toLocaleString()} item terpilih?`;
     document.getElementById('modal-dry-run-chk').checked = false;
+
+    // Smart default: auto-pick Recycle Bin if any caution/risky item is included
+    const defaultMode = (counts.caution > 0 || counts.risky > 0) ? 'recycle' : 'permanent';
+    const targetRadio = document.querySelector(`input[name="modal-delete-mode"][value="${defaultMode}"]`);
+    if (targetRadio) targetRadio.checked = true;
 
     const warnBox = document.getElementById('modal-safety-breakdown');
     if (counts.risky > 0 || counts.caution > 0) {
@@ -1494,12 +1530,13 @@ function openConfirmModal(source = 'junk') {
             `<strong>⚠️ Perhatian Pilihan Anda:</strong> Termasuk ` +
             (counts.risky > 0 ? `<strong>${counts.risky} item Risiko Tinggi</strong> ` : '') +
             (counts.caution > 0 ? `<strong>${counts.caution} item Perlu Review</strong>` : '') +
-            `. Pastikan file pribadi penting tidak ikut tercentang!`;
+            `. Mode <strong>Pindah ke Recycle Bin</strong> otomatis dipilih agar file masih bisa di-restore.`;
     } else {
         warnBox.classList.add('hidden');
         warnBox.innerHTML = '';
     }
 
+    updateModalConfirmLabel();
     document.getElementById('confirm-modal').classList.remove('hidden');
 }
 
@@ -1509,37 +1546,55 @@ function closeConfirmModal() {
 
 async function executeClean() {
     const dryRun = document.getElementById('modal-dry-run-chk').checked;
+    const modeRadio = document.querySelector('input[name="modal-delete-mode"]:checked');
+    const moveToRecycle = modeRadio ? (modeRadio.value === 'recycle') : false;
     const source = state.pendingCleanTarget;
+    const singleItem = state.pendingSingleItem;
     closeConfirmModal();
 
-    const pathSet = source === 'large' ? state.largeSelectedPaths : state.selectedPaths;
-    const paths = Array.from(pathSet);
-    showToast(dryRun ? 'Menjalankan simulasi pembersihan...' : 'Sedang membersihkan file secara aman...', 'info');
+    const paths = singleItem
+        ? [singleItem.path]
+        : Array.from(source === 'large' ? state.largeSelectedPaths : state.selectedPaths);
+
+    showToast(
+        dryRun
+            ? 'Menjalankan simulasi pembersihan...'
+            : (moveToRecycle ? 'Memindahkan item ke Recycle Bin...' : 'Sedang membersihkan file secara permanen...'),
+        'info'
+    );
 
     try {
         const res = await fetch('/api/delete-items', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ paths, dry_run: dryRun })
+            body: JSON.stringify({ paths, dry_run: dryRun, move_to_recycle: moveToRecycle })
         });
         const data = await res.json();
 
         if (data.status === 'success') {
             if (dryRun) {
-                showToast(`[SIMULASI] ${data.deleted_count.toLocaleString()} item aman dibersihkan (${data.freed_formatted}).`, 'success');
+                showToast(`[SIMULASI] ${data.deleted_count.toLocaleString()} item aman diproses (${data.freed_formatted}).`, 'success');
             } else {
-                showToast(`Berhasil membersihkan ${data.deleted_count.toLocaleString()} item! Ruang bebas bertambah ${data.freed_formatted}.`, 'success');
+                const actionVerb = moveToRecycle ? 'dipindahkan ke Recycle Bin' : 'dibersihkan permanen';
+                const toastMsg = moveToRecycle
+                    ? `Berhasil memindahkan ${data.deleted_count.toLocaleString()} item ke Recycle Bin (${data.freed_formatted}). Kosongkan Bin jika ingin langsung membebaskan C:.`
+                    : `Berhasil membersihkan ${data.deleted_count.toLocaleString()} item! Ruang bebas bertambah ${data.freed_formatted}.`;
+                showToast(toastMsg, 'success');
+
+                const rbInfo = data.new_recycle_bin || state.recycleBin;
                 if (data.new_disk_info) {
-                    updateDiskUI(data.new_disk_info, state.recycleBin, state.isAdmin);
+                    updateDiskUI(data.new_disk_info, rbInfo, state.isAdmin);
                 }
 
-                if (source === 'large') {
+                if (source === 'large' || source === 'single_large') {
                     setTimeout(() => fetchLargeFiles(), 500);
                 } else {
                     const banner = document.getElementById('results-banner');
-                    document.getElementById('results-title').textContent = 'Pembersihan Sukses!';
+                    document.getElementById('results-title').textContent = moveToRecycle
+                        ? 'Dipindahkan ke Recycle Bin!'
+                        : 'Pembersihan Sukses!';
                     document.getElementById('results-desc').textContent =
-                        `Dihapus: ${data.deleted_count.toLocaleString()} file (${data.freed_formatted}) | Dilewati karena aktif/proteksi: ${data.skipped_count.toLocaleString()} file.`;
+                        `${data.deleted_count.toLocaleString()} item ${actionVerb} (${data.freed_formatted}) | Dilewati karena aktif/proteksi: ${data.skipped_count.toLocaleString()} file.`;
                     banner.classList.remove('hidden');
                     setTimeout(() => runScan(), 800);
                 }
@@ -1569,7 +1624,8 @@ window.cleanSpecificCategory = async function(categoryId, minAgeDays = 0) {
 
         if (data.status === 'success') {
             showToast(`Berhasil dibersihkan: ${data.freed_formatted || '0 B'} (${data.deleted_count || 0} item).`, 'success');
-            if (data.new_disk_info) updateDiskUI(data.new_disk_info, state.recycleBin, state.isAdmin);
+            const rbInfo = data.new_recycle_bin || state.recycleBin;
+            if (data.new_disk_info) updateDiskUI(data.new_disk_info, rbInfo, state.isAdmin);
             setTimeout(() => runScan(), 800);
         } else {
             showToast('Gagal: ' + data.message, 'error');
@@ -1581,6 +1637,14 @@ window.cleanSpecificCategory = async function(categoryId, minAgeDays = 0) {
 
 window.deleteSingleFileEncoded = async function(btn, source = 'junk') {
     const path = decodeURIComponent(btn.getAttribute('data-path'));
+    if (source === 'large') {
+        const item = state.largeFiles.find(x => x.path === path);
+        if (item) {
+            openConfirmModal('single_large', item);
+            return;
+        }
+    }
+
     if (!confirm(`Hapus item ini secara aman?\n${path}`)) return;
 
     try {
@@ -1607,7 +1671,8 @@ window.deleteSingleFileEncoded = async function(btn, source = 'junk') {
                 state.dependencies = state.dependencies.filter(x => x.path !== path);
             }
 
-            if (data.new_disk_info) updateDiskUI(data.new_disk_info, state.recycleBin, state.isAdmin);
+            const rbInfo = data.new_recycle_bin || state.recycleBin;
+            if (data.new_disk_info) updateDiskUI(data.new_disk_info, rbInfo, state.isAdmin);
         } else {
             showToast('Gagal menghapus file.', 'error');
         }

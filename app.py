@@ -134,7 +134,7 @@ class CleanerHTTPHandler(BaseHTTPRequestHandler):
 
         # API: Health Check
         if path == "/api/ping":
-            self.send_json({"status": "pong", "version": "3.1.0", "is_admin": is_admin()}, is_head=is_head)
+            self.send_json({"status": "pong", "version": "3.2.0", "is_admin": is_admin()}, is_head=is_head)
             return
 
         # Static files serving
@@ -205,22 +205,24 @@ class CleanerHTTPHandler(BaseHTTPRequestHandler):
             })
             return
 
-        # API: Delete Selected Items
+        # API: Delete Selected Items (supports permanent delete or safe Recycle Bin move)
         if path == "/api/delete-items":
             paths = payload.get("paths", [])
-            dry_run = payload.get("dry_run", False)
+            dry_run = bool(payload.get("dry_run", False))
+            move_to_recycle = bool(payload.get("move_to_recycle", False)) or (payload.get("delete_mode") == "recycle")
             if not paths:
                 self.send_json({"status": "error", "message": "Daftar file kosong."}, status_code=400)
                 return
 
-            res = scanner.delete_items(paths, dry_run=dry_run)
+            res = scanner.delete_items(paths, dry_run=dry_run, move_to_recycle=move_to_recycle)
             self.send_json(res)
             return
 
-        # API: Delete entire Category (supports min_age_days for cleaning dormant files only)
+        # API: Delete entire Category (supports min_age_days & move_to_recycle)
         if path == "/api/delete-category":
             category_id = payload.get("category_id", "")
-            dry_run = payload.get("dry_run", False)
+            dry_run = bool(payload.get("dry_run", False))
+            move_to_recycle = bool(payload.get("move_to_recycle", False)) or (payload.get("delete_mode") == "recycle")
             try:
                 min_age_days = int(payload.get("min_age_days", 0) or 0)
             except (TypeError, ValueError):
@@ -229,7 +231,12 @@ class CleanerHTTPHandler(BaseHTTPRequestHandler):
                 self.send_json({"status": "error", "message": "Category ID harus ditentukan."}, status_code=400)
                 return
 
-            res = scanner.delete_category(category_id, dry_run=dry_run, min_age_days=min_age_days)
+            res = scanner.delete_category(
+                category_id,
+                dry_run=dry_run,
+                min_age_days=min_age_days,
+                move_to_recycle=move_to_recycle,
+            )
             self.send_json(res)
             return
 
