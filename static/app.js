@@ -59,14 +59,12 @@ const state = {
 
     // System Tools, History & Whitelist
     systemSubTab: 'tools',
-    historyData: null,
-    historyLoaded: false,
-    whitelistEntries: [],
-    whitelistLoaded: false,
     driverDuplicates: [],
     driverSelectedPublished: new Set(),
     historyData: null,
     historyLoaded: false,
+    whitelistEntries: [],
+    whitelistLoaded: false,
 
     // Modal & focus restore
     pendingCleanTarget: 'junk',
@@ -104,6 +102,8 @@ const CATEGORY_GROUPS = {
     pnpm_cache: 'dev',
     jetbrains_cache: 'dev',
     android_cache: 'dev',
+    pkg_manager_cache: 'dev',
+    ai_ml_cache: 'dev',
 
     chrome_cache: 'browser',
     edge_cache: 'browser',
@@ -121,6 +121,7 @@ const CATEGORY_GROUPS = {
     tiktok_cache: 'app',
     modern_app_caches: 'app',
     steam_cache: 'app',
+    adobe_media_cache: 'app',
 
     recycle_bin: 'hidden',
     large_files: 'large_files',
@@ -228,6 +229,8 @@ function initEventListeners() {
         }
     });
 
+    document.getElementById('btn-export-scan-csv').addEventListener('click', () => exportScanReport('csv'));
+    document.getElementById('btn-export-scan-json').addEventListener('click', () => exportScanReport('json'));
     document.getElementById('btn-select-all').addEventListener('click', () => selectAllVisibleItems(true));
     document.getElementById('btn-deselect-all').addEventListener('click', () => selectAllVisibleItems(false));
     document.getElementById('btn-sticky-deselect').addEventListener('click', () => selectAllVisibleItems(false));
@@ -308,6 +311,8 @@ function initEventListeners() {
     document.getElementById('btn-hiber-off').addEventListener('click', () => setHibernation('off'));
     document.getElementById('btn-hiber-reduced').addEventListener('click', () => setHibernation('reduced'));
     document.getElementById('btn-launch-cleanmgr').addEventListener('click', () => launchCleanmgr());
+    document.getElementById('btn-export-hist-csv').addEventListener('click', () => downloadHistoryExport('csv'));
+    document.getElementById('btn-export-hist-json').addEventListener('click', () => downloadHistoryExport('json'));
     document.getElementById('btn-refresh-history').addEventListener('click', () => fetchCleaningHistory(true));
     document.getElementById('btn-clear-history').addEventListener('click', () => clearCleaningHistory());
     document.getElementById('btn-wl-add').addEventListener('click', () => addManualWhitelist());
@@ -663,6 +668,12 @@ async function runScan(options = {}) {
         updateIntelSummaryStrip(data.safety_breakdown, data.hidden_bytes || 0);
         renderDriveBreakdown(state.categories);
         renderCategories();
+
+        const expCsvBtn = document.getElementById('btn-export-scan-csv');
+        const expJsonBtn = document.getElementById('btn-export-scan-json');
+        const hasCats = Object.keys(state.categories).length > 0;
+        if (expCsvBtn) expCsvBtn.disabled = !hasCats;
+        if (expJsonBtn) expJsonBtn.disabled = !hasCats;
 
         if (!silentToast) {
             showToast(`${toastLabel} selesai (${data.scan_duration_sec}s): ${data.total_junk_formatted} ditemukan.`, 'success');
@@ -2333,6 +2344,62 @@ async function fetchCleaningHistory(forceMsg = false) {
     } catch (err) {
         wrap.innerHTML = `<div class="loading-placeholder">Gagal memuat riwayat: ${escapeHtml(err.message)}</div>`;
     }
+}
+
+function downloadBlobFile(filename, mimeType, content) {
+    const blob = new Blob([content], { type: mimeType });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = filename;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+function exportScanReport(fmt = 'csv') {
+    const catEntries = Object.entries(state.categories || {});
+    if (catEntries.length === 0) {
+        showToast('Belum ada hasil pindai untuk diekspor.', 'info');
+        return;
+    }
+    const stamp = new Date().toISOString().slice(0, 10);
+    if (fmt === 'json') {
+        downloadBlobFile(
+            `diskpurge-scan-${stamp}.json`,
+            'application/json;charset=utf-8',
+            JSON.stringify({ exported_at: new Date().toISOString(), categories: state.categories }, null, 2)
+        );
+        showToast('Laporan hasil pindai (JSON) berhasil diunduh.', 'success');
+        return;
+    }
+    const escapeCsv = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
+    const rows = ['category_id,category_name,drive,safety,usage_level,is_hidden,requires_admin,size_bytes,size_formatted,modified_date,item_name,path'];
+    for (const [catId, cat] of catEntries) {
+        for (const item of (cat.items || [])) {
+            rows.push([
+                catId,
+                cat.name,
+                item.drive || cat.drive || 'C:',
+                item.safety || cat.safety || 'safe',
+                item.usage_level || cat.usage_level || 'unused',
+                item.is_hidden ? 'true' : 'false',
+                item.requires_admin ? 'true' : 'false',
+                item.size_bytes || 0,
+                item.size_formatted || '0 B',
+                item.modified_date || '-',
+                item.name || '',
+                item.path || '',
+            ].map(escapeCsv).join(','));
+        }
+    }
+    downloadBlobFile(`diskpurge-scan-${stamp}.csv`, 'text/csv;charset=utf-8', '\uFEFF' + rows.join('\r\n'));
+    showToast('Laporan hasil pindai (CSV) berhasil diunduh.', 'success');
+}
+
+function downloadHistoryExport(fmt = 'csv') {
+    window.location.href = `/api/history/export?format=${encodeURIComponent(fmt)}`;
 }
 
 async function clearCleaningHistory() {

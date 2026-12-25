@@ -5,6 +5,8 @@ Lightweight, fast, and 100% self-contained using Python's standard library.
 
 import os
 import sys
+import csv
+import io
 import time
 import json
 import socket
@@ -282,6 +284,42 @@ class CleanerHTTPHandler(BaseHTTPRequestHandler):
             drive_q = query.get("drive", ["C:"])[0]
             res = StorageAnalyzer.analyze_drive(drive_q) if drive_q else StorageAnalyzer.analyze_c_drive()
             self.send_json(res, is_head=is_head)
+            return
+
+        # API: Cleaning History Export (CSV or JSON)
+        if path == "/api/history/export":
+            fmt = str(query.get("format", ["json"])[0]).lower()
+            hist = history_manager.get_history(limit=200)
+            entries = hist.get("entries", [])
+            if fmt == "csv":
+                buf = io.StringIO()
+                cols = [
+                    "date", "action", "drive", "delete_mode", "deleted_count",
+                    "skipped_count", "freed_bytes", "freed_formatted",
+                    "free_before_gb", "free_after_gb", "detail",
+                ]
+                writer = csv.DictWriter(buf, fieldnames=cols)
+                writer.writeheader()
+                for row in entries:
+                    writer.writerow({k: row.get(k, "") for k in cols})
+                raw_bytes = buf.getvalue().encode("utf-8-sig")
+                self.send_response(200)
+                self.send_header("Content-Type", "text/csv; charset=utf-8")
+                self.send_header("Content-Disposition", 'attachment; filename="diskpurge-history.csv"')
+                self.send_header("Content-Length", str(len(raw_bytes)))
+                self.end_headers()
+                if not is_head:
+                    self.wfile.write(raw_bytes)
+                return
+
+            raw_bytes = json.dumps(hist, ensure_ascii=False, indent=2).encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json; charset=utf-8")
+            self.send_header("Content-Disposition", 'attachment; filename="diskpurge-history.json"')
+            self.send_header("Content-Length", str(len(raw_bytes)))
+            self.end_headers()
+            if not is_head:
+                self.wfile.write(raw_bytes)
             return
 
         # API: Cleaning History Log

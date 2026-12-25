@@ -371,6 +371,15 @@ class TestJunkScannerSafetyAndCleaning(unittest.TestCase):
             self.assertTrue(os.path.exists(new_file))
             self.assertFalse(os.path.exists(old_file))
 
+    def test_scan_targets_include_pkg_ai_and_adobe_caches_with_safe_tiers(self):
+        targets = self.scanner.get_scan_targets()
+        self.assertIn("pkg_manager_cache", targets)
+        self.assertEqual(targets["pkg_manager_cache"]["safety"], "safe")
+        self.assertIn("ai_ml_cache", targets)
+        self.assertEqual(targets["ai_ml_cache"]["safety"], "caution")
+        self.assertIn("adobe_media_cache", targets)
+        self.assertEqual(targets["adobe_media_cache"]["safety"], "safe")
+
 
 if __name__ == "__main__":
     unittest.main()

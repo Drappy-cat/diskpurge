@@ -164,6 +164,25 @@ class TestHTTPAPI(unittest.TestCase):
         self.assertFalse(json.loads(body)["enabled"])
         m_tog.assert_called_once_with("Steam", "Run", False)
 
+    def test_history_export_csv_and_json_endpoints(self):
+        import os
+        import tempfile
+        from core.history import HistoryManager
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            tmp_hist = HistoryManager(history_file=os.path.join(tmpdir, "hist.json"))
+            tmp_hist.record_event("clean_items", 2048, deleted_count=2, detail="Tes \"CSV\", Aman")
+            with patch("app.history_manager", tmp_hist):
+                code, csv_body = _invoke_handler("GET", "/api/history/export?format=csv")
+                self.assertEqual(code, 200)
+                self.assertIn("date,action,drive", csv_body)
+                self.assertIn("clean_items", csv_body)
+
+                code, json_body = _invoke_handler("GET", "/api/history/export?format=json")
+                self.assertEqual(code, 200)
+                parsed = json.loads(json_body)
+                self.assertEqual(parsed["total_entries"], 1)
+
     def test_whitelist_endpoints_and_delete_min_age_forwarding(self):
         import os
         import tempfile

@@ -1901,6 +1901,55 @@ class JunkScanner:
                 ],
                 "max_depth": 4
             },
+            "pkg_manager_cache": {
+                "name": "Cache Package Manager (WinGet, Scoop, Choco, Bun, Composer)",
+                "category": "dev",
+                "safety": "safe",
+                "description": "Sisa arsip instalasi dan metadata sementara package manager Windows dan dev.",
+                "safety_reason": "Hanya cache paket installer & log lama; program yang sudah terpasang tidak terpengaruh.",
+                "delete_impact": "Paket akan diunduh ulang jika Anda menjalankan install ulang di kemudian hari.",
+                "paths": [
+                    os.path.join(self.local_appdata, r"Packages\Microsoft.DesktopAppInstaller_8wekyb3d8bbwe\LocalState"),
+                    os.path.join(self.temp_dir, "WinGet"),
+                    os.path.join(self.user_profile, r"scoop\cache"),
+                    os.path.join(self.temp_dir, "chocolatey"),
+                    os.path.join(self.programdata, r"chocolatey\lib-bad"),
+                    os.path.join(self.programdata, r"chocolatey\logs"),
+                    os.path.join(self.user_profile, r".bun\install\cache"),
+                    os.path.join(self.local_appdata, r"Composer\cache"),
+                ],
+                "max_depth": 4
+            },
+            "ai_ml_cache": {
+                "name": "Cache Model AI Lokal (HuggingFace, PyTorch, Triton, Whisper)",
+                "category": "dev",
+                "safety": "caution",
+                "description": "Cache unduhan model dan tensor lokal AI/ML (~/.cache/huggingface, torch, triton, whisper).",
+                "safety_reason": "Berukuran besar dan aman dihapus secara teknis, tetapi perlu review sebelum mengunduh ulang.",
+                "delete_impact": "Skrip atau aplikasi AI lokal perlu mengunduh ulang file model saat dijalankan lagi.",
+                "paths": [
+                    os.path.join(self.user_profile, r".cache\huggingface\hub"),
+                    os.path.join(self.user_profile, r".cache\torch"),
+                    os.path.join(self.user_profile, r".triton\cache"),
+                    os.path.join(self.user_profile, r".cache\whisper"),
+                ],
+                "max_depth": 5
+            },
+            "adobe_media_cache": {
+                "name": "Adobe Media & Peak Cache",
+                "category": "app",
+                "safety": "safe",
+                "description": "File media cache dan peak audio waveform Adobe Premiere / After Effects / Audition.",
+                "safety_reason": "File preview cache yang aman; file proyek (.prproj/.aep) dan video mentah tetap utuh.",
+                "delete_impact": "Adobe akan membentuk ulang peak audio dan cache pratinjau saat proyek dibuka kembali.",
+                "paths": [
+                    os.path.join(self.appdata, r"Adobe\Common\Media Cache Files"),
+                    os.path.join(self.appdata, r"Adobe\Common\Media Cache"),
+                    os.path.join(self.appdata, r"Adobe\Common\Peak Files"),
+                    os.path.join(self.temp_dir, "Adobe"),
+                ],
+                "max_depth": 4
+            },
         }
         return targets
 
