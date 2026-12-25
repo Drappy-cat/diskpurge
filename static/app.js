@@ -163,8 +163,9 @@ function initEventListeners() {
         });
     });
 
-    // Main scan, recycle bin, elevation
+    // Main scan, recycle bin, elevation, mobile navigation
     document.getElementById('btn-scan-main').addEventListener('click', () => runScan());
+    document.getElementById('btn-scan-mobile').addEventListener('click', () => runScan());
     document.getElementById('btn-scan-empty').addEventListener('click', () => runScan());
     document.getElementById('btn-empty-recycle').addEventListener('click', () => emptyRecycleBin('ALL'));
     document.getElementById('btn-quick-empty-rb').addEventListener('click', () => emptyRecycleBin(state.activeDrive));
@@ -172,6 +173,10 @@ function initEventListeners() {
     document.getElementById('btn-elevate-admin').addEventListener('click', () => elevateToAdmin());
     document.getElementById('btn-banner-elevate').addEventListener('click', () => elevateToAdmin());
     document.getElementById('btn-refresh-status').addEventListener('click', () => fetchDiskStatus(true));
+
+    document.getElementById('btn-mobile-menu').addEventListener('click', () => toggleMobileSidebar(true));
+    document.getElementById('btn-sidebar-close').addEventListener('click', () => toggleMobileSidebar(false, true));
+    document.getElementById('sidebar-backdrop').addEventListener('click', () => toggleMobileSidebar(false));
 
     document.getElementById('scan-drive-scope').addEventListener('change', (e) => {
         state.scanDriveScope = e.target.value || 'ALL';
@@ -221,6 +226,7 @@ function initEventListeners() {
 
     document.getElementById('btn-select-all').addEventListener('click', () => selectAllVisibleItems(true));
     document.getElementById('btn-deselect-all').addEventListener('click', () => selectAllVisibleItems(false));
+    document.getElementById('btn-sticky-deselect').addEventListener('click', () => selectAllVisibleItems(false));
     document.getElementById('btn-clean-selected').addEventListener('click', () => openConfirmModal('junk'));
 
     // Modal controls + Escape key
@@ -239,6 +245,11 @@ function initEventListeners() {
             const modal = document.getElementById('confirm-modal');
             if (modal && !modal.classList.contains('hidden')) {
                 closeConfirmModal();
+                return;
+            }
+            const sidebar = document.getElementById('app-sidebar');
+            if (sidebar && sidebar.classList.contains('mobile-open')) {
+                toggleMobileSidebar(false, true);
             }
         }
     });
@@ -297,14 +308,35 @@ function initEventListeners() {
     document.getElementById('btn-clear-history').addEventListener('click', () => clearCleaningHistory());
 }
 
+function toggleMobileSidebar(open, returnFocus = false) {
+    const sidebar = document.getElementById('app-sidebar');
+    const backdrop = document.getElementById('sidebar-backdrop');
+    const menuBtn = document.getElementById('btn-mobile-menu');
+    if (!sidebar || !backdrop || !menuBtn) return;
+
+    sidebar.classList.toggle('mobile-open', open);
+    backdrop.classList.toggle('hidden', !open);
+    menuBtn.setAttribute('aria-expanded', open ? 'true' : 'false');
+    if (open) {
+        const closeBtn = document.getElementById('btn-sidebar-close');
+        if (closeBtn) closeBtn.focus();
+    } else if (returnFocus) {
+        menuBtn.focus();
+    }
+}
+
 function switchView(viewName) {
     state.activeView = viewName;
     document.querySelectorAll('.nav-mode-btn').forEach(btn => {
-        btn.classList.toggle('active', btn.getAttribute('data-view') === viewName);
+        const isActive = btn.getAttribute('data-view') === viewName;
+        btn.classList.toggle('active', isActive);
+        if (isActive) btn.setAttribute('aria-current', 'page');
+        else btn.removeAttribute('aria-current');
     });
     document.querySelectorAll('.view-panel').forEach(panel => {
         panel.classList.toggle('active', panel.id === `view-${viewName}`);
     });
+    toggleMobileSidebar(false);
 
     if (viewName === 'storage_analyzer' && !state.storageData) {
         fetchStorageAnalyzer();
@@ -398,8 +430,35 @@ function populateDriveSelectors(drives) {
         if (curr === 'ALL' || drives.some(d => d.drive === curr)) el.value = curr;
         else el.value = 'ALL';
     });
+
+    renderMultiDriveStrip(drives);
 }
 
+function renderMultiDriveStrip(drives) {
+    const strip = document.getElementById('multi-drive-strip');
+    if (!strip || !Array.isArray(drives) || drives.length === 0) return;
+
+    const statusMap = { critical: 'Kritis', warning: 'Waspada', normal: 'Normal' };
+    strip.innerHTML = drives.map(d => {
+        const drv = d.drive || 'C:';
+        const isActive = drv === (state.activeDrive || 'C:');
+        const pct = Math.min(Number(d.percent_used || 0), 100);
+        return `
+            <button type="button" class="drive-chip-card ${isActive ? 'active' : ''}" data-drive="${escapeHtml(drv)}" onclick="onDriveChanged('${escapeHtml(drv)}')">
+                <div class="drive-chip-head">
+                    <span>${escapeHtml(drv)}</span>
+                    <span>${pct}%</span>
+                </div>
+                <div class="drive-chip-bar">
+                    <div class="drive-chip-fill ${escapeHtml(d.status || 'normal')}" style="width: ${pct}%;"></div>
+                </div>
+                <div class="drive-chip-free">Sisa ${d.free_gb} GB (${statusMap[d.status] || 'Normal'})</div>
+            </button>
+        `;
+    }).join('');
+}
+
+window.onDriveChanged = onDriveChanged;
 function onDriveChanged(newDrive) {
     if (!newDrive) return;
     state.activeDrive = newDrive;
@@ -438,31 +497,39 @@ function updateDiskUI(disk, rb, isAdmin) {
     const drv = disk.drive || 'C:';
 
     const titleEl = document.getElementById('disk-card-title');
-    if (titleEl) titleEl.textContent = `Kapasitas Drive (${drv})`;
+    if (titleEl) titleEl.textContent = `Kapasitas Semua Disk (${drv})`;
 
     const adminBadge = document.getElementById('admin-status-badge');
     const adminText = document.getElementById('admin-badge-text');
     const elevateBtn = document.getElementById('btn-elevate-admin');
+    const mobileAdminTag = document.getElementById('mobile-admin-tag');
     const callout = document.getElementById('admin-callout-banner');
 
     if (state.isAdmin) {
-        adminBadge.className = 'admin-badge elevated';
+        adminBadge.className = 'admin-card elevated';
         adminText.textContent = 'Administrator Aktif';
         elevateBtn.classList.add('hidden');
+        if (mobileAdminTag) {
+            mobileAdminTag.className = 'mobile-admin-tag elevated';
+            mobileAdminTag.textContent = 'Admin';
+        }
         if (callout) callout.classList.add('hidden');
     } else {
-        adminBadge.className = 'admin-badge standard';
+        adminBadge.className = 'admin-card standard';
         adminText.textContent = 'Mode Standar';
         elevateBtn.classList.remove('hidden');
+        if (mobileAdminTag) {
+            mobileAdminTag.className = 'mobile-admin-tag';
+            mobileAdminTag.textContent = 'Standar';
+        }
         if (callout) callout.classList.remove('hidden');
     }
 
-    const pill = document.getElementById('disk-health-pill');
-    const pillText = document.getElementById('disk-pill-text');
-    pill.className = `health-pill ${disk.status}`;
     const statusMap = { critical: 'Kritis', warning: 'Waspada', normal: 'Normal' };
     const statusWord = statusMap[disk.status] || 'Normal';
-    pillText.textContent = `Disk ${drv} ${statusWord} | Sisa ${disk.free_gb} GB`;
+    if (state.availableDrives.length > 0) {
+        renderMultiDriveStrip(state.availableDrives);
+    }
 
     const badge = document.getElementById('disk-status-badge');
     badge.className = `badge badge-${disk.status === 'normal' ? 'neutral' : 'danger'}`;
@@ -582,6 +649,7 @@ async function runScan(options = {}) {
             `Disk dipindai: ${drivesText} | Potensi ruang bebas: ${data.total_junk_formatted || '0 B'}`;
 
         updateIntelSummaryStrip(data.safety_breakdown, data.hidden_bytes || 0);
+        renderDriveBreakdown(state.categories);
         renderCategories();
 
         if (!silentToast) {
@@ -596,6 +664,47 @@ async function runScan(options = {}) {
         document.getElementById('btn-scan-main').disabled = false;
         document.getElementById('scan-btn-label').textContent = 'Pindai Semua Disk';
     }
+}
+
+function renderDriveBreakdown(categories) {
+    const box = document.getElementById('scan-drive-breakdown');
+    const barsEl = document.getElementById('scan-drive-breakdown-bars');
+    if (!box || !barsEl) return;
+
+    const perDrive = {};
+    for (const cat of Object.values(categories || {})) {
+        const sub = cat.subfolder_summary || [];
+        let attributed = false;
+        if (cat.drive === 'Multi' && sub.length > 0) {
+            for (const sf of sub) {
+                const m = String(sf.name || '').match(/^Drive\s+([A-Z]:)$/i);
+                if (m) {
+                    const dl = m[1].toUpperCase();
+                    perDrive[dl] = (perDrive[dl] || 0) + (sf.size_bytes || 0);
+                    attributed = true;
+                }
+            }
+        }
+        if (!attributed) {
+            const drv = (cat.drive && cat.drive !== 'Multi') ? cat.drive : 'C:';
+            perDrive[drv] = (perDrive[drv] || 0) + (cat.total_bytes || 0);
+        }
+    }
+
+    const sorted = Object.entries(perDrive).filter(([, b]) => b > 0).sort((a, b) => b[1] - a[1]);
+    if (sorted.length === 0) {
+        box.classList.add('hidden');
+        barsEl.innerHTML = '';
+        return;
+    }
+
+    box.classList.remove('hidden');
+    barsEl.innerHTML = sorted.map(([drv, bytes]) => `
+        <button type="button" class="drive-breakdown-chip" onclick="onDriveChanged('${escapeHtml(drv)}')">
+            <strong>${escapeHtml(drv)}</strong>
+            <span>${escapeHtml(formatBytes(bytes))}</span>
+        </button>
+    `).join('');
 }
 
 function updateIntelSummaryStrip(sb, hiddenBytes) {
@@ -744,16 +853,19 @@ function updateSelectedCounter() {
     state.selectedBytes = bytes;
 
     const count = state.selectedPaths.size;
+    const stickyBar = document.getElementById('sticky-selection-bar');
     const cleanBtn = document.getElementById('btn-clean-selected');
     const cleanText = document.getElementById('clean-selected-text');
     const pill = document.getElementById('selection-summary-pill');
 
     if (count > 0) {
+        if (stickyBar) stickyBar.classList.remove('hidden');
         cleanBtn.disabled = false;
         cleanText.textContent = `Bersihkan (${count.toLocaleString()} | ${formatBytes(bytes)})`;
         pill.className = 'selection-pill has-selected';
-        pill.textContent = `${count.toLocaleString()} dipilih (${formatBytes(bytes)})`;
+        pill.textContent = `${count.toLocaleString()} item dipilih (${formatBytes(bytes)})`;
     } else {
+        if (stickyBar) stickyBar.classList.add('hidden');
         cleanBtn.disabled = true;
         cleanText.textContent = 'Bersihkan Terpilih';
         pill.className = 'selection-pill';
@@ -912,14 +1024,13 @@ function renderCategories() {
                         <input type="checkbox" class="cat-master-chk" data-cat-id="${catId}" aria-label="Pilih kategori ${escapeHtml(cat.name)}" ${allSelected ? 'checked' : ''}>
                         <span class="chk-box"></span>
                     </label>
-                    <button type="button" class="cat-toggle-btn" aria-expanded="${isExpanded ? 'true' : 'false'}" style="background:none;border:none;color:inherit;text-align:left;padding:0;font:inherit;flex:1;">
+                    <button type="button" class="cat-toggle-btn" aria-expanded="${isExpanded ? 'true' : 'false'}">
                         <div class="cat-title-text">
                             <span>${escapeHtml(cat.name)}</span>
-                            <span class="drive-pill">${escapeHtml(cat.drive || 'C:')}</span>
                             <span class="safety-pill ${safetyClass}">${escapeHtml(safetyLabel)}</span>
-                            <span class="usage-pill ${usageClass}">${escapeHtml(usageLabel)}</span>
-                            ${cat.is_hidden ? '<span class="tag-pill hidden-flag">Tersembunyi</span>' : ''}
-                            ${cat.requires_admin ? '<span class="tag-pill admin-flag">Butuh Admin</span>' : ''}
+                            <span class="cat-meta-inline">
+                                ${escapeHtml(cat.drive || 'C:')} &middot; ${escapeHtml(usageLabel)}${cat.is_hidden ? ' &middot; Tersembunyi' : ''}${cat.requires_admin ? ' &middot; Butuh Admin' : ''}
+                            </span>
                         </div>
                         <div class="cat-desc-text">
                             ${escapeHtml(cat.description || '')}
@@ -997,19 +1108,19 @@ function renderCategories() {
                                             <div>
                                                 <div class="file-meta-name">
                                                     ${escapeHtml(item.name)}
-                                                    ${item.is_hidden ? '<span class="tag-pill hidden-flag">Tersembunyi</span>' : ''}
+                                                    ${item.is_hidden ? '<span class="cat-meta-inline">&middot; Tersembunyi</span>' : ''}
                                                 </div>
                                                 <div class="file-meta-path">${escapeHtml(item.path)}</div>
                                             </div>
                                         </div>
                                     </td>
-                                    <td><span class="drive-pill">${escapeHtml(item.drive || 'C:')}</span></td>
+                                    <td class="mono-cell">${escapeHtml(item.drive || 'C:')}</td>
                                     <td>
                                         <span class="safety-pill ${item.safety || 'safe'}">${escapeHtml(item.safety_label || 'Aman')}</span>
                                         <div class="reason-subtext">${escapeHtml(item.recommendation_label || '')}</div>
                                     </td>
                                     <td>
-                                        <span class="usage-pill ${item.usage_level || 'unused'}">${escapeHtml(item.usage_label || '-')}</span>
+                                        <div class="reason-subtext">${escapeHtml(item.usage_label || '-')}</div>
                                         <div class="reason-subtext">${escapeHtml(item.age_label || '')}</div>
                                     </td>
                                     <td class="file-size-cell">${escapeHtml(item.size_formatted)}</td>
@@ -1281,17 +1392,17 @@ function renderLargeFilesTable() {
                         <td>
                             <div class="file-meta-name">
                                 ${escapeHtml(lf.name)}
-                                ${lf.is_hidden ? '<span class="tag-pill hidden-flag">Tersembunyi</span>' : ''}
+                                ${lf.is_hidden ? '<span class="cat-meta-inline">&middot; Tersembunyi</span>' : ''}
                             </div>
                             <div class="file-meta-path">${escapeHtml(lf.path)}</div>
                         </td>
-                        <td><span class="drive-pill">${escapeHtml(lf.drive || 'C:')}</span></td>
+                        <td class="mono-cell">${escapeHtml(lf.drive || 'C:')}</td>
                         <td>
                             <span class="safety-pill ${lf.safety}">${escapeHtml(lf.safety_label || lf.safety)}</span>
                             <div class="reason-subtext">${escapeHtml(lf.safety_reason || '')}</div>
                         </td>
                         <td>
-                            <span class="usage-pill ${lf.usage_level}">${escapeHtml(lf.usage_label || '-')}</span>
+                            <div class="reason-subtext">${escapeHtml(lf.usage_label || '-')}</div>
                             <div class="reason-subtext">${escapeHtml(lf.age_label || '-')}</div>
                         </td>
                         <td class="file-size-cell">${escapeHtml(lf.size_formatted)}</td>
@@ -1450,11 +1561,11 @@ function renderDuplicates() {
                                 <td>
                                     <div class="file-meta-name">
                                         ${escapeHtml(f.name)}
-                                        ${f.is_hidden ? '<span class="tag-pill hidden-flag">Tersembunyi</span>' : ''}
+                                        ${f.is_hidden ? '<span class="cat-meta-inline">&middot; Tersembunyi</span>' : ''}
                                     </div>
                                     <div class="file-meta-path">${escapeHtml(f.path)}</div>
                                 </td>
-                                <td><span class="drive-pill">${escapeHtml(f.drive || 'C:')}</span></td>
+                                <td class="mono-cell">${escapeHtml(f.drive || 'C:')}</td>
                                 <td>
                                     <span class="safety-pill ${f.is_keep_recommended ? 'very_safe' : 'safe'}">${escapeHtml(f.safety_label)}</span>
                                     <div class="reason-subtext">${escapeHtml(f.safety_reason)}</div>
@@ -1526,14 +1637,13 @@ async function fetchProjectDependencies(forceMsg = false) {
                                 <div class="reason-subtext">${escapeHtml(dep.dependency_type)}</div>
                                 <div class="file-meta-path">${escapeHtml(dep.path)}</div>
                             </td>
-                            <td><span class="drive-pill">${escapeHtml(dep.drive || 'C:')}</span></td>
+                            <td class="mono-cell">${escapeHtml(dep.drive || 'C:')}</td>
                             <td>
                                 <span class="safety-pill ${dep.safety}">${escapeHtml(dep.safety_label || dep.safety)}</span>
-                                <span class="rec-pill ${dep.recommendation || 'safe_to_clean'}">${escapeHtml(dep.recommendation_label || '')}</span>
-                                <div class="reason-subtext">${escapeHtml(dep.safety_reason || '')}</div>
+                                <div class="reason-subtext">${escapeHtml(dep.recommendation_label || '')} &middot; ${escapeHtml(dep.safety_reason || '')}</div>
                             </td>
                             <td>
-                                <span class="usage-pill ${dep.usage_level}">${escapeHtml(dep.usage_label || '-')}</span>
+                                <div class="reason-subtext">${escapeHtml(dep.usage_label || '-')}</div>
                                 <div class="reason-subtext">Edit: ${escapeHtml(dep.age_label || '-')} (${escapeHtml(dep.modified_date || '-')})</div>
                             </td>
                             <td class="file-size-cell">${escapeHtml(dep.size_formatted)}</td>

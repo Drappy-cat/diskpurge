@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>DiskPurge | Pembersih Cache Lintas Disk &amp; Diagnostik Storage Windows</title>
+    <title>DiskPurge | Diagnostik &amp; Pembersih Cache Lintas Disk Windows</title>
     <link rel="icon" href="data:,">
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -11,10 +11,26 @@
     <link rel="stylesheet" href="style.css">
 </head>
 <body>
-    <div class="app-container">
+    <div class="app-shell">
+        <header class="mobile-topbar">
+            <div class="mobile-brand">
+                <span class="brand-title-sm">DiskPurge v4.0</span>
+                <span id="mobile-admin-tag" class="mobile-admin-tag">Standar</span>
+            </div>
+            <div class="inline-controls">
+                <button type="button" id="btn-mobile-menu" class="btn btn-secondary btn-sm" aria-expanded="false" aria-controls="app-sidebar">
+                    Menu
+                </button>
+                <button type="button" id="btn-scan-mobile" class="btn btn-primary btn-sm">
+                    Pindai
+                </button>
+            </div>
+        </header>
 
-        <header class="app-header">
-            <div class="header-brand">
+        <div id="sidebar-backdrop" class="sidebar-backdrop hidden"></div>
+
+        <aside id="app-sidebar" class="app-sidebar" aria-label="Menu utama dan status aplikasi">
+            <div class="sidebar-brand">
                 <div class="logo-box" aria-hidden="true">
                     <svg class="logo-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                         <rect x="3" y="4" width="18" height="16" rx="2"></rect>
@@ -24,900 +40,931 @@
                 </div>
                 <div>
                     <h1 class="brand-title">DiskPurge <span class="version-text">v4.0</span></h1>
-                    <p class="brand-subtitle">Pemindai cache lintas disk, file tersembunyi, dan pemulihan ruang Windows</p>
+                    <p class="brand-subtitle">Pembersih Multi-Disk Windows</p>
                 </div>
+                <button type="button" id="btn-sidebar-close" class="sidebar-close-btn" aria-label="Tutup menu navigasi">&times;</button>
             </div>
 
-            <div class="header-controls">
-                <div id="admin-status-badge" class="admin-badge standard" role="status">
-                    <span class="status-indicator" aria-hidden="true"></span>
-                    <span id="admin-badge-text">Mode Standar</span>
+            <nav class="sidebar-nav" aria-label="Menu utama aplikasi">
+                <div class="nav-group">
+                    <div class="nav-group-label">Pembersihan</div>
+                    <button type="button" class="nav-mode-btn active" data-view="junk_cleaner" aria-current="page">
+                        Pembersih Sampah
+                    </button>
+                    <button type="button" class="nav-mode-btn" data-view="files_cleanup">
+                        File Besar &amp; Duplikat
+                    </button>
+                </div>
+
+                <div class="nav-group">
+                    <div class="nav-group-label">Diagnostik &amp; Sistem</div>
+                    <button type="button" class="nav-mode-btn" data-view="storage_analyzer">
+                        Alokasi Disk
+                    </button>
+                    <button type="button" class="nav-mode-btn" data-view="software_analyzer">
+                        Aplikasi &amp; Startup
+                    </button>
+                    <button type="button" class="nav-mode-btn" data-view="system_tools">
+                        Sistem &amp; Riwayat
+                    </button>
+                </div>
+            </nav>
+
+            <div class="sidebar-footer">
+                <div id="admin-status-badge" class="admin-card standard" role="status">
+                    <div class="admin-card-row">
+                        <span class="status-indicator" aria-hidden="true"></span>
+                        <span id="admin-badge-text">Mode Standar</span>
+                    </div>
                     <button type="button" id="btn-elevate-admin" class="btn-elevate-action">
-                        Aktifkan Admin
+                        Aktifkan Administrator
                     </button>
                 </div>
 
-                <div id="disk-health-pill" class="health-pill critical" role="status">
-                    <span id="disk-pill-text">Memuat status disk...</span>
+                <div class="sidebar-rb-box">
+                    <div class="sidebar-rb-head">
+                        <span class="sidebar-rb-title">Recycle Bin (Semua)</span>
+                        <strong id="rb-size-val" class="sidebar-rb-val">0 B</strong>
+                    </div>
+                    <div id="rb-count-val" class="sidebar-rb-sub">0 item menunggu dikosongkan</div>
+                    <button type="button" id="btn-empty-recycle" class="btn btn-outline-danger btn-xs sidebar-rb-btn">
+                        Kosongkan Semua Bin
+                    </button>
                 </div>
 
-                <button type="button" id="btn-theme-toggle" class="btn btn-secondary btn-sm" aria-label="Ubah tema tampilan">
-                    <span id="theme-toggle-label">Tema Terang</span>
-                </button>
-
-                <button type="button" id="btn-empty-recycle" class="btn btn-secondary btn-sm">
-                    Kosongkan Bin
-                </button>
-
-                <button type="button" id="btn-scan-main" class="btn btn-primary">
-                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" class="btn-icon" aria-hidden="true">
-                        <circle cx="11" cy="11" r="8"></circle>
-                        <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
-                    </svg>
-                    <span id="scan-btn-label">Pindai Semua Disk</span>
-                </button>
+                <div class="sidebar-bottom-actions">
+                    <button type="button" id="btn-theme-toggle" class="btn btn-secondary btn-sm sidebar-theme-btn" aria-label="Ubah tema tampilan">
+                        <span id="theme-toggle-label">Tema Terang</span>
+                    </button>
+                </div>
             </div>
-        </header>
+        </aside>
 
-        <section id="admin-callout-banner" class="admin-callout hidden" aria-live="polite">
-            <div class="admin-callout-copy">
-                <strong>Akses Administrator Belum Aktif</strong>
-                <p>
-                    Penghapusan cache sistem Windows (Delivery Optimization, Windows Update Logs, USOShared, folder tersembunyi <code>$WINDOWS.~BT</code>/<code>Config.Msi</code>, pembersihan DISM WinSxS, serta penghapusan driver duplikat) membutuhkan hak Administrator agar tidak ditolak oleh sistem.
-                </p>
-            </div>
-            <button type="button" id="btn-banner-elevate" class="btn btn-warning">
-                Jalankan Ulang sebagai Administrator (UAC)
-            </button>
-        </section>
+        <div class="workspace-column">
+            <section id="admin-callout-banner" class="admin-callout hidden" aria-live="polite">
+                <div class="admin-callout-copy">
+                    <strong>Akses Administrator Belum Aktif</strong>
+                    <p>
+                        Pembersihan cache sistem Windows (Delivery Optimization, Windows Update Logs, USOShared, folder tersembunyi <code>$WINDOWS.~BT</code>/<code>Config.Msi</code>, DISM WinSxS, serta penghapusan driver duplikat) membutuhkan hak Administrator.
+                    </p>
+                </div>
+                <button type="button" id="btn-banner-elevate" class="btn btn-warning">
+                    Jalankan Ulang sebagai Administrator (UAC)
+                </button>
+            </section>
 
-        <nav class="feature-nav-bar" aria-label="Menu utama aplikasi">
-            <button type="button" class="nav-mode-btn active" data-view="junk_cleaner">Pembersih Sampah</button>
-            <button type="button" class="nav-mode-btn" data-view="storage_analyzer">Alokasi Disk</button>
-            <button type="button" class="nav-mode-btn" data-view="files_cleanup">File Besar &amp; Duplikat</button>
-            <button type="button" class="nav-mode-btn" data-view="software_analyzer">Aplikasi &amp; Startup</button>
-            <button type="button" class="nav-mode-btn" data-view="system_tools">Sistem &amp; Riwayat</button>
-        </nav>
+            <main class="main-shell">
+                <!-- VIEW 1: PEMBERSIH SAMPAH -->
+                <section id="view-junk_cleaner" class="view-panel active" aria-label="Pembersih Sampah dan Cache">
+                    <div class="hero-overview-split">
+                        <div class="card scan-hero-panel">
+                            <div class="card-header">
+                                <div>
+                                    <h2 class="panel-title">Pembersih Sampah &amp; Cache Lintas Disk</h2>
+                                    <p class="panel-subtitle-sm">Deteksi file temporer, sisa update Windows, cache developer, browser, dan folder tersembunyi.</p>
+                                </div>
+                                <span id="scan-time-badge" class="badge badge-neutral">Siap Pindai</span>
+                            </div>
 
-        <main class="main-shell">
+                            <div class="junk-hero-metrics">
+                                <div>
+                                    <div id="junk-total-size" class="hero-val">0 B</div>
+                                    <div class="hero-sub">
+                                        <span id="junk-total-files">0</span> item &bull;
+                                        <span id="junk-hidden-summary">0 B tersembunyi</span> &bull;
+                                        <span id="junk-admin-summary">0 B butuh Admin</span>
+                                    </div>
+                                </div>
+                                <button type="button" id="btn-scan-main" class="btn btn-primary btn-scan-cta">
+                                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" class="btn-icon" aria-hidden="true">
+                                        <circle cx="11" cy="11" r="8"></circle>
+                                        <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
+                                    </svg>
+                                    <span id="scan-btn-label">Pindai Semua Disk</span>
+                                </button>
+                            </div>
 
-            <!-- VIEW 1: PEMBERSIH SAMPAH -->
-            <section id="view-junk_cleaner" class="view-panel active" aria-label="Pembersih Sampah dan Cache">
-                <div class="overview-grid">
-                    <div class="card disk-card">
-                        <div class="card-header">
-                            <h2 id="disk-card-title" class="card-title">Kapasitas Drive (C:)</h2>
+                            <div class="scan-scope-row">
+                                <div class="control-pair">
+                                    <label for="scan-drive-scope" class="control-label">Cakupan Disk</label>
+                                    <select id="scan-drive-scope" class="custom-select compact-select">
+                                        <option value="ALL">Semua Disk (C:, D:, ...)</option>
+                                        <option value="C:">Hanya Drive C:</option>
+                                    </select>
+                                </div>
+                                <label class="inline-checkbox-label" for="chk-include-hidden">
+                                    <input type="checkbox" id="chk-include-hidden" checked>
+                                    <span>Sertakan file &amp; folder tersembunyi</span>
+                                </label>
+                            </div>
+
+                            <div id="scan-drive-breakdown" class="drive-breakdown-box hidden">
+                                <div class="drive-breakdown-title">Distribusi Sampah per Disk</div>
+                                <div id="scan-drive-breakdown-bars" class="drive-breakdown-bars"></div>
+                            </div>
+
+                            <div id="potential-gain-text" class="potential-note">
+                                Klik Pindai Semua Disk untuk memeriksa seluruh partisi lokal.
+                            </div>
+                        </div>
+
+                        <div class="card drives-summary-panel">
+                            <div class="card-header">
+                                <h2 id="disk-card-title" class="card-title">Kapasitas Semua Disk (C:)</h2>
+                                <div class="inline-controls">
+                                    <label for="disk-drive-select" class="sr-only">Pilih drive fokus</label>
+                                    <select id="disk-drive-select" class="custom-select compact-select">
+                                        <option value="C:">Drive C:</option>
+                                    </select>
+                                    <span id="disk-status-badge" class="badge badge-danger">Memuat</span>
+                                </div>
+                            </div>
+
+                            <div id="multi-drive-strip" class="multi-drive-strip" aria-label="Ringkasan kapasitas seluruh disk lokal">
+                                <div class="loading-placeholder">Memuat daftar partisi disk...</div>
+                            </div>
+
+                            <div class="disk-focus-detail">
+                                <div class="disk-meter-bar" role="progressbar" aria-label="Penggunaan kapasitas disk aktif">
+                                    <div id="disk-meter-fill" class="disk-meter-fill critical" style="width: 0%;"></div>
+                                </div>
+                                <div class="disk-meter-labels">
+                                    <span id="disk-used-text">Terpakai: -- GB</span>
+                                    <span id="disk-pct-text">--%</span>
+                                    <span id="disk-free-text">Sisa: -- GB</span>
+                                </div>
+                                <div class="disk-stats-row">
+                                    <div class="mini-stat">
+                                        <span class="mini-label">Total</span>
+                                        <strong id="disk-total-val" class="mini-val">-- GB</strong>
+                                    </div>
+                                    <div class="mini-stat">
+                                        <span class="mini-label">Terpakai</span>
+                                        <strong id="disk-used-val" class="mini-val">-- GB</strong>
+                                    </div>
+                                    <div class="mini-stat">
+                                        <span class="mini-label">Ruang Bebas</span>
+                                        <strong id="disk-free-val" class="mini-val highlight-danger">-- GB</strong>
+                                    </div>
+                                </div>
+                                <div class="drive-focus-actions">
+                                    <button type="button" id="btn-quick-empty-rb" class="btn btn-outline-danger btn-xs">
+                                        Kosongkan Bin Drive Ini
+                                    </button>
+                                    <button type="button" id="btn-empty-all-rb" class="btn btn-ghost btn-xs">
+                                        Kosongkan Semua Bin
+                                    </button>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div id="intel-summary-strip" class="intel-strip hidden" aria-label="Ringkasan tingkat keamanan hasil pindai">
+                        <button type="button" class="intel-chip very_safe" onclick="quickFilterSafety('very_safe')">
+                            <span class="intel-lbl">Sangat Aman (Nol Risiko)</span>
+                            <span id="intel-very-safe-val" class="intel-val">0 B</span>
+                        </button>
+                        <button type="button" class="intel-chip safe" onclick="quickFilterSafety('safe')">
+                            <span class="intel-lbl">Aman (Cache App &amp; Dev)</span>
+                            <span id="intel-safe-val" class="intel-val">0 B</span>
+                        </button>
+                        <button type="button" class="intel-chip caution" onclick="quickFilterSafety('caution')">
+                            <span class="intel-lbl">Perlu Review Manual</span>
+                            <span id="intel-caution-val" class="intel-val">0 B</span>
+                        </button>
+                        <button type="button" class="intel-chip hidden-items" onclick="quickFilterCategoryTab('hidden')">
+                            <span class="intel-lbl">Item Tersembunyi Lintas Disk</span>
+                            <span id="intel-hidden-val" class="intel-val">0 B</span>
+                        </button>
+                    </div>
+
+                    <div id="scanning-banner" class="scanning-banner hidden" role="status" aria-live="polite">
+                        <div class="radar-spinner" aria-hidden="true"></div>
+                        <div class="scanner-text-box">
+                            <div class="scanner-head-row">
+                                <span class="scanner-title">Memindai seluruh disk dan folder tersembunyi...</span>
+                                <span id="scan-progress-pct" class="scan-progress-pct">0%</span>
+                            </div>
+                            <div class="scan-progress-track">
+                                <div id="scan-progress-fill" class="scan-progress-fill" style="width: 4%;"></div>
+                            </div>
+                            <div id="scanner-status-text" class="scanner-desc">Menyiapkan target pemindaian...</div>
+                        </div>
+                    </div>
+
+                    <div class="toolbar-card">
+                        <div class="toolbar-top">
+                            <div class="search-box">
+                                <label for="filter-search-input" class="sr-only">Cari file, folder, atau path</label>
+                                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" class="search-icon" aria-hidden="true">
+                                    <circle cx="11" cy="11" r="8"></circle>
+                                    <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
+                                </svg>
+                                <input type="text" id="filter-search-input" placeholder="Cari file, folder, atau drive (misal: D:\, npm, .tmp)...">
+                            </div>
+
+                            <div class="category-tabs" id="category-tabs" role="tablist" aria-label="Filter kategori sampah">
+                                <button type="button" class="cat-tab active" data-cat="all">Semua</button>
+                                <button type="button" class="cat-tab" data-cat="system">Sistem &amp; Update</button>
+                                <button type="button" class="cat-tab" data-cat="hidden">Tersembunyi</button>
+                                <button type="button" class="cat-tab" data-cat="temp">Temp &amp; Shader</button>
+                                <button type="button" class="cat-tab" data-cat="dev">Developer</button>
+                                <button type="button" class="cat-tab" data-cat="browser">Browser</button>
+                                <button type="button" class="cat-tab" data-cat="app">Aplikasi</button>
+                            </div>
+                        </div>
+
+                        <div class="toolbar-bottom">
+                            <div class="filter-controls-row">
+                                <div class="control-pair">
+                                    <label for="select-safety-filter" class="control-label">Keamanan</label>
+                                    <select id="select-safety-filter" class="custom-select">
+                                        <option value="all">Semua Tingkat</option>
+                                        <option value="very_safe">Sangat Aman</option>
+                                        <option value="safe">Aman (Cache)</option>
+                                        <option value="caution">Perlu Review</option>
+                                    </select>
+                                </div>
+
+                                <div class="control-pair">
+                                    <label for="select-usage-filter" class="control-label">Aktivitas</label>
+                                    <select id="select-usage-filter" class="custom-select">
+                                        <option value="all">Semua Aktivitas</option>
+                                        <option value="dormant">Jarang / Lama Dipakai</option>
+                                        <option value="frequent">Sering Dipakai</option>
+                                        <option value="occasional">Sesekali Dipakai</option>
+                                        <option value="rare">Jarang Dipakai</option>
+                                        <option value="unused">Lama Tidak Dipakai</option>
+                                    </select>
+                                </div>
+
+                                <div class="control-pair">
+                                    <label for="select-sort-by" class="control-label">Urutkan</label>
+                                    <select id="select-sort-by" class="custom-select">
+                                        <option value="size_desc">Ukuran: Terbesar</option>
+                                        <option value="size_asc">Ukuran: Terkecil</option>
+                                        <option value="safety_desc">Paling Aman Dulu</option>
+                                        <option value="usage_asc">Paling Jarang Dipakai</option>
+                                        <option value="date_desc">Terbaru</option>
+                                        <option value="date_asc">Terlama</option>
+                                        <option value="name_asc">Nama A-Z</option>
+                                    </select>
+                                </div>
+
+                                <div class="control-pair">
+                                    <label for="select-check-by-size" class="control-label">Pilih Cepat</label>
+                                    <select id="select-check-by-size" class="custom-select">
+                                        <option value="" disabled selected>Pilih kriteria...</option>
+                                        <option value="safe_only">Hanya Sangat Aman</option>
+                                        <option value="safe_all">Semua Sangat Aman + Aman (Cache)</option>
+                                        <option value="safe_dormant">Aman + Jarang/Lama Dipakai</option>
+                                        <option value="dormant_30">File Usang (&gt;30 hari) Aman</option>
+                                        <option value="gt_50mb">File &gt;= 50 MB (Aman)</option>
+                                        <option value="gt_10mb">File &gt;= 10 MB (Aman)</option>
+                                        <option value="all">Centang Semua Tampil</option>
+                                        <option value="none">Batal Centang Semua</option>
+                                    </select>
+                                </div>
+                            </div>
+
                             <div class="inline-controls">
-                                <label for="disk-drive-select" class="sr-only">Pilih drive untuk dipantau</label>
-                                <select id="disk-drive-select" class="custom-select compact-select">
-                                    <option value="C:">Drive C:</option>
-                                </select>
-                                <span id="disk-status-badge" class="badge badge-danger">Kritis</span>
-                            </div>
-                        </div>
-
-                        <div class="disk-meter-container">
-                            <div class="disk-meter-bar" role="progressbar" aria-label="Penggunaan kapasitas disk">
-                                <div id="disk-meter-fill" class="disk-meter-fill critical" style="width: 0%;"></div>
-                            </div>
-                            <div class="disk-meter-labels">
-                                <span id="disk-used-text">Terpakai: -- GB</span>
-                                <span id="disk-pct-text">--%</span>
-                                <span id="disk-free-text">Sisa: -- GB</span>
-                            </div>
-                        </div>
-
-                        <div class="disk-stats-row">
-                            <div class="mini-stat">
-                                <span class="mini-label">Total</span>
-                                <strong id="disk-total-val" class="mini-val">-- GB</strong>
-                            </div>
-                            <div class="mini-stat">
-                                <span class="mini-label">Terpakai</span>
-                                <strong id="disk-used-val" class="mini-val">-- GB</strong>
-                            </div>
-                            <div class="mini-stat">
-                                <span class="mini-label">Ruang Bebas</span>
-                                <strong id="disk-free-val" class="mini-val highlight-danger">-- GB</strong>
+                                <button type="button" id="btn-select-all" class="btn btn-ghost btn-xs">Pilih Semua</button>
+                                <button type="button" id="btn-deselect-all" class="btn btn-ghost btn-xs">Batal</button>
                             </div>
                         </div>
                     </div>
 
-                    <div class="card junk-card">
-                        <div class="card-header">
-                            <h2 class="card-title">Sampah &amp; Cache Terdeteksi</h2>
-                            <span id="scan-time-badge" class="badge badge-neutral">Siap Pindai</span>
+                    <div id="results-banner" class="results-banner hidden" role="status">
+                        <div class="results-content">
+                            <div id="results-title" class="results-title">Pembersihan Selesai</div>
+                            <div id="results-desc" class="results-desc">Ruang disk telah dibersihkan.</div>
                         </div>
-
-                        <div class="junk-hero">
-                            <div id="junk-total-size" class="hero-val">0 B</div>
-                            <div class="hero-sub">
-                                <span id="junk-total-files">0</span> item ditemukan &bull;
-                                <span id="junk-hidden-summary">0 B tersembunyi</span> &bull;
-                                <span id="junk-admin-summary">0 B butuh Admin</span>
-                            </div>
-                        </div>
-
-                        <div class="scan-scope-row">
-                            <div class="control-pair">
-                                <label for="scan-drive-scope" class="control-label">Cakupan Disk</label>
-                                <select id="scan-drive-scope" class="custom-select compact-select">
-                                    <option value="ALL">Semua Disk (C:, D:, ...)</option>
-                                    <option value="C:">Hanya Drive C:</option>
-                                </select>
-                            </div>
-                            <label class="inline-checkbox-label" for="chk-include-hidden">
-                                <input type="checkbox" id="chk-include-hidden" checked>
-                                <span>Sertakan file &amp; folder tersembunyi</span>
-                            </label>
-                        </div>
-
-                        <div id="potential-gain-text" class="potential-note">
-                            Klik Pindai Semua Disk untuk memeriksa seluruh partisi lokal.
-                        </div>
+                        <button type="button" id="btn-dismiss-results" class="btn btn-ghost btn-sm" aria-label="Tutup ringkasan hasil">&times;</button>
                     </div>
 
-                    <div class="card rb-card">
-                        <div class="card-header">
-                            <h2 class="card-title">Recycle Bin</h2>
-                        </div>
-                        <div class="rb-body">
-                            <div>
-                                <div id="rb-size-val" class="rb-val">0 B</div>
-                                <div id="rb-count-val" class="rb-count">0 item menunggu dikosongkan</div>
-                            </div>
-                            <div class="rb-actions">
-                                <button type="button" id="btn-quick-empty-rb" class="btn btn-outline-danger btn-sm">
-                                    Kosongkan Drive Ini
-                                </button>
-                                <button type="button" id="btn-empty-all-rb" class="btn btn-secondary btn-sm">
-                                    Kosongkan Semua Disk
-                                </button>
-                            </div>
-                        </div>
-                    </div>
-                </div>
-
-                <div id="intel-summary-strip" class="intel-strip hidden" aria-label="Ringkasan tingkat keamanan hasil pindai">
-                    <button type="button" class="intel-chip very_safe" onclick="quickFilterSafety('very_safe')">
-                        <span class="intel-lbl">Sangat Aman (Nol Risiko)</span>
-                        <span id="intel-very-safe-val" class="intel-val">0 B</span>
-                    </button>
-                    <button type="button" class="intel-chip safe" onclick="quickFilterSafety('safe')">
-                        <span class="intel-lbl">Aman (Cache App &amp; Dev)</span>
-                        <span id="intel-safe-val" class="intel-val">0 B</span>
-                    </button>
-                    <button type="button" class="intel-chip caution" onclick="quickFilterSafety('caution')">
-                        <span class="intel-lbl">Perlu Review Manual</span>
-                        <span id="intel-caution-val" class="intel-val">0 B</span>
-                    </button>
-                    <button type="button" class="intel-chip hidden-items" onclick="quickFilterCategoryTab('hidden')">
-                        <span class="intel-lbl">Item Tersembunyi Lintas Disk</span>
-                        <span id="intel-hidden-val" class="intel-val">0 B</span>
-                    </button>
-                </div>
-
-                <div id="scanning-banner" class="scanning-banner hidden" role="status" aria-live="polite">
-                    <div class="radar-spinner" aria-hidden="true"></div>
-                    <div class="scanner-text-box">
-                        <div class="scanner-head-row">
-                            <span class="scanner-title">Memindai seluruh disk dan folder tersembunyi...</span>
-                            <span id="scan-progress-pct" class="scan-progress-pct">0%</span>
-                        </div>
-                        <div class="scan-progress-track">
-                            <div id="scan-progress-fill" class="scan-progress-fill" style="width: 4%;"></div>
-                        </div>
-                        <div id="scanner-status-text" class="scanner-desc">Menyiapkan target pemindaian...</div>
-                    </div>
-                </div>
-
-                <div class="toolbar-card">
-                    <div class="toolbar-top">
-                        <div class="search-box">
-                            <label for="filter-search-input" class="sr-only">Cari file, folder, atau path</label>
-                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" class="search-icon" aria-hidden="true">
-                                <circle cx="11" cy="11" r="8"></circle>
-                                <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
-                            </svg>
-                            <input type="text" id="filter-search-input" placeholder="Cari nama file, folder, atau drive (misal: D:\, npm, .tmp)...">
-                        </div>
-
-                        <div class="category-tabs" id="category-tabs" role="tablist" aria-label="Filter kategori sampah">
-                            <button type="button" class="cat-tab active" data-cat="all">Semua</button>
-                            <button type="button" class="cat-tab" data-cat="system">Sistem &amp; Update</button>
-                            <button type="button" class="cat-tab" data-cat="hidden">Tersembunyi</button>
-                            <button type="button" class="cat-tab" data-cat="temp">Temp &amp; Shader</button>
-                            <button type="button" class="cat-tab" data-cat="dev">Developer</button>
-                            <button type="button" class="cat-tab" data-cat="browser">Browser</button>
-                            <button type="button" class="cat-tab" data-cat="app">Aplikasi</button>
-                        </div>
+                    <div id="empty-state" class="empty-state">
+                        <h3>Siap Memindai Sampah di Semua Disk</h3>
+                        <p>Klik <strong>Pindai Semua Disk</strong> untuk memeriksa cache sistem Windows, folder tersembunyi, Recycle Bin per drive, cache browser, dan cache developer. File sistem inti Windows tetap dilindungi.</p>
+                        <button type="button" id="btn-scan-empty" class="btn btn-primary mt-4">Mulai Pemindaian</button>
                     </div>
 
-                    <div class="toolbar-bottom">
-                        <div class="filter-controls-row">
-                            <div class="control-pair">
-                                <label for="select-safety-filter" class="control-label">Keamanan</label>
-                                <select id="select-safety-filter" class="custom-select">
-                                    <option value="all">Semua Tingkat</option>
-                                    <option value="very_safe">Sangat Aman</option>
-                                    <option value="safe">Aman (Cache)</option>
-                                    <option value="caution">Perlu Review</option>
-                                </select>
-                            </div>
+                    <div id="categories-container" class="categories-container hidden"></div>
 
-                            <div class="control-pair">
-                                <label for="select-usage-filter" class="control-label">Aktivitas</label>
-                                <select id="select-usage-filter" class="custom-select">
-                                    <option value="all">Semua Aktivitas</option>
-                                    <option value="dormant">Jarang / Lama Dipakai</option>
-                                    <option value="frequent">Sering Dipakai</option>
-                                    <option value="occasional">Sesekali Dipakai</option>
-                                    <option value="rare">Jarang Dipakai</option>
-                                    <option value="unused">Lama Tidak Dipakai</option>
-                                </select>
-                            </div>
-
-                            <div class="control-pair">
-                                <label for="select-sort-by" class="control-label">Urutkan</label>
-                                <select id="select-sort-by" class="custom-select">
-                                    <option value="size_desc">Ukuran: Terbesar</option>
-                                    <option value="size_asc">Ukuran: Terkecil</option>
-                                    <option value="safety_desc">Paling Aman Dulu</option>
-                                    <option value="usage_asc">Paling Jarang Dipakai</option>
-                                    <option value="date_desc">Terbaru</option>
-                                    <option value="date_asc">Terlama</option>
-                                    <option value="name_asc">Nama A-Z</option>
-                                </select>
-                            </div>
-
-                            <div class="control-pair">
-                                <label for="select-check-by-size" class="control-label">Pilih Cepat</label>
-                                <select id="select-check-by-size" class="custom-select">
-                                    <option value="" disabled selected>Pilih kriteria...</option>
-                                    <option value="safe_only">Hanya Sangat Aman</option>
-                                    <option value="safe_all">Semua Sangat Aman + Aman (Cache)</option>
-                                    <option value="safe_dormant">Aman + Jarang/Lama Dipakai</option>
-                                    <option value="dormant_30">File Usang (&gt;30 hari) Aman</option>
-                                    <option value="gt_50mb">File &gt;= 50 MB (Aman)</option>
-                                    <option value="gt_10mb">File &gt;= 10 MB (Aman)</option>
-                                    <option value="all">Centang Semua Tampil</option>
-                                    <option value="none">Batal Centang Semua</option>
-                                </select>
-                            </div>
-                        </div>
-
-                        <div class="selection-action-row">
-                            <span id="selection-summary-pill" class="selection-pill">0 item dipilih (0 B)</span>
-                            <button type="button" id="btn-select-all" class="btn btn-ghost btn-xs">Pilih Semua</button>
-                            <button type="button" id="btn-deselect-all" class="btn btn-ghost btn-xs">Batal</button>
+                    <div id="sticky-selection-bar" class="sticky-action-bar hidden" role="region" aria-label="Ringkasan dan tombol bersihkan item terpilih">
+                        <span id="selection-summary-pill" class="selection-pill">0 item dipilih (0 B)</span>
+                        <div class="inline-controls">
+                            <button type="button" id="btn-sticky-deselect" class="btn btn-secondary btn-sm">Batal Pilih</button>
                             <button type="button" id="btn-clean-selected" class="btn btn-danger btn-sm" disabled>
                                 <span id="clean-selected-text">Bersihkan Terpilih</span>
                             </button>
                         </div>
                     </div>
-                </div>
+                </section>
 
-                <div id="results-banner" class="results-banner hidden" role="status">
-                    <div class="results-content">
-                        <div id="results-title" class="results-title">Pembersihan Selesai</div>
-                        <div id="results-desc" class="results-desc">Ruang disk telah dibersihkan.</div>
-                    </div>
-                    <button type="button" id="btn-dismiss-results" class="btn btn-ghost btn-sm" aria-label="Tutup ringkasan hasil">&times;</button>
-                </div>
-
-                <div id="empty-state" class="empty-state">
-                    <h3>Siap Memindai Sampah di Semua Disk</h3>
-                    <p>Klik <strong>Pindai Semua Disk</strong> untuk memeriksa cache sistem Windows, folder tersembunyi, Recycle Bin per drive, cache browser, dan cache developer. File sistem inti Windows tetap dilindungi.</p>
-                    <button type="button" id="btn-scan-empty" class="btn btn-primary mt-4">Mulai Pemindaian</button>
-                </div>
-
-                <div id="categories-container" class="categories-container hidden"></div>
-            </section>
-
-            <!-- VIEW 2: ALOKASI DISK MULTI-DRIVE -->
-            <section id="view-storage_analyzer" class="view-panel" aria-label="Alokasi Kapasitas Multi-Drive">
-                <div class="panel-header-box">
-                    <div>
-                        <h2 class="panel-title">Alokasi Ruang Multi-Drive</h2>
-                        <p class="panel-subtitle">Periksa folder paling besar di setiap drive (termasuk folder tersembunyi) lalu klik folder untuk menelusuri isinya.</p>
-                    </div>
-                    <div class="inline-controls">
-                        <label for="storage-drive-select" class="control-label">Drive</label>
-                        <select id="storage-drive-select" class="custom-select">
-                            <option value="C:">Drive C:</option>
-                        </select>
-                        <button type="button" id="btn-refresh-storage" class="btn btn-secondary btn-sm">Analisis Ulang</button>
-                    </div>
-                </div>
-
-                <div class="storage-grids">
-                    <div class="card storage-card">
-                        <div class="card-header">
-                            <h3 id="storage-root-title" class="card-title">Folder Utama di Root Drive C:\</h3>
-                        </div>
-                        <div id="storage-root-list" class="storage-bar-list">
-                            <div class="loading-placeholder">Memuat analisis folder root...</div>
-                        </div>
-                    </div>
-
-                    <div id="storage-user-card" class="card storage-card">
-                        <div class="card-header">
-                            <h3 class="card-title">Folder Akun Pengguna (%USERPROFILE%)</h3>
-                        </div>
-                        <div id="storage-user-list" class="storage-bar-list">
-                            <div class="loading-placeholder">Memuat analisis folder pengguna...</div>
-                        </div>
-                    </div>
-                </div>
-
-                <div id="storage-drilldown-card" class="card hidden">
-                    <div class="card-header drilldown-header">
-                        <div class="drilldown-title-group">
-                            <span class="card-title">Isi Folder:</span>
-                            <div id="drilldown-breadcrumbs" class="breadcrumbs-bar"></div>
+                <!-- VIEW 2: ALOKASI DISK MULTI-DRIVE -->
+                <section id="view-storage_analyzer" class="view-panel" aria-label="Alokasi Kapasitas Multi-Drive">
+                    <div class="panel-header-box">
+                        <div>
+                            <h2 class="panel-title">Alokasi Ruang Multi-Drive</h2>
+                            <p class="panel-subtitle">Periksa folder paling besar di setiap drive (termasuk folder tersembunyi) lalu telusuri isinya.</p>
                         </div>
                         <div class="inline-controls">
-                            <button type="button" id="btn-drilldown-up" class="btn btn-secondary btn-xs" disabled>Naik Satu Tingkat</button>
-                            <button type="button" id="btn-drilldown-close" class="btn btn-ghost btn-xs">Tutup</button>
+                            <label for="storage-drive-select" class="control-label">Drive</label>
+                            <select id="storage-drive-select" class="custom-select">
+                                <option value="C:">Drive C:</option>
+                            </select>
+                            <button type="button" id="btn-refresh-storage" class="btn btn-secondary btn-sm">Analisis Ulang</button>
                         </div>
                     </div>
-                    <div id="drilldown-list" class="storage-bar-list"></div>
-                </div>
-            </section>
 
-            <!-- VIEW 3: FILE BESAR, DUPLIKAT & DEPENDENCIES -->
-            <section id="view-files_cleanup" class="view-panel" aria-label="File Besar, Duplikat, dan Dependencies Proyek">
-                <div class="panel-header-box">
-                    <div>
-                        <h2 class="panel-title">File Besar, Duplikat &amp; Dependencies Proyek</h2>
-                        <p class="panel-subtitle">Temukan installer lama, file kembar identik (SHA-256), serta <code>node_modules</code> / <code>.venv</code> terbengkalai di semua disk.</p>
+                    <div class="storage-grids">
+                        <div class="card storage-card">
+                            <div class="card-header">
+                                <h3 id="storage-root-title" class="card-title">Folder Utama di Root Drive C:\</h3>
+                            </div>
+                            <div id="storage-root-list" class="storage-bar-list">
+                                <div class="loading-placeholder">Memuat analisis folder root...</div>
+                            </div>
+                        </div>
+
+                        <div id="storage-user-card" class="card storage-card">
+                            <div class="card-header">
+                                <h3 class="card-title">Folder Akun Pengguna (%USERPROFILE%)</h3>
+                            </div>
+                            <div id="storage-user-list" class="storage-bar-list">
+                                <div class="loading-placeholder">Memuat analisis folder pengguna...</div>
+                            </div>
+                        </div>
                     </div>
-                </div>
 
-                <div class="subtab-bar" role="tablist" aria-label="Sub-menu pembersihan file">
-                    <button type="button" id="btn-files-subtab-large" class="subtab-btn active" onclick="switchFilesSubTab('large')">File Besar &amp; Installer</button>
-                    <button type="button" id="btn-files-subtab-duplicates" class="subtab-btn" onclick="switchFilesSubTab('duplicates')">Detektor Duplikat (SHA-256)</button>
-                    <button type="button" id="btn-files-subtab-dependencies" class="subtab-btn" onclick="switchFilesSubTab('dependencies')">Dependencies Proyek</button>
-                </div>
+                    <div id="storage-drilldown-card" class="card hidden">
+                        <div class="card-header drilldown-header">
+                            <div class="drilldown-title-group">
+                                <span class="card-title">Isi Folder:</span>
+                                <div id="drilldown-breadcrumbs" class="breadcrumbs-bar"></div>
+                            </div>
+                            <div class="inline-controls">
+                                <button type="button" id="btn-drilldown-up" class="btn btn-secondary btn-xs" disabled>Naik Satu Tingkat</button>
+                                <button type="button" id="btn-drilldown-close" class="btn btn-ghost btn-xs">Tutup</button>
+                            </div>
+                        </div>
+                        <div id="drilldown-list" class="storage-bar-list"></div>
+                    </div>
+                </section>
 
-                <!-- Subtab 3A: Large Files -->
-                <div id="files-subview-large">
-                    <div class="toolbar-card">
-                        <div class="toolbar-bottom">
-                            <div class="filter-controls-row">
+                <!-- VIEW 3: FILE BESAR, DUPLIKAT & DEPENDENCIES -->
+                <section id="view-files_cleanup" class="view-panel" aria-label="File Besar, Duplikat, dan Dependencies Proyek">
+                    <div class="panel-header-box">
+                        <div>
+                            <h2 class="panel-title">File Besar, Duplikat &amp; Dependencies Proyek</h2>
+                            <p class="panel-subtitle">Temukan installer lama, file kembar identik (SHA-256), serta <code>node_modules</code> / <code>.venv</code> terbengkalai di semua disk.</p>
+                        </div>
+                    </div>
+
+                    <div class="subtab-bar" role="tablist" aria-label="Sub-menu pembersihan file">
+                        <button type="button" id="btn-files-subtab-large" class="subtab-btn active" onclick="switchFilesSubTab('large')">File Besar &amp; Installer</button>
+                        <button type="button" id="btn-files-subtab-duplicates" class="subtab-btn" onclick="switchFilesSubTab('duplicates')">Detektor Duplikat (SHA-256)</button>
+                        <button type="button" id="btn-files-subtab-dependencies" class="subtab-btn" onclick="switchFilesSubTab('dependencies')">Dependencies Proyek</button>
+                    </div>
+
+                    <!-- Subtab 3A: Large Files -->
+                    <div id="files-subview-large">
+                        <div class="toolbar-card">
+                            <div class="toolbar-bottom">
+                                <div class="filter-controls-row">
+                                    <div class="control-pair">
+                                        <label for="select-large-drive" class="control-label">Drive</label>
+                                        <select id="select-large-drive" class="custom-select">
+                                            <option value="ALL">Semua Disk</option>
+                                        </select>
+                                    </div>
+                                    <div class="control-pair">
+                                        <label for="select-large-size" class="control-label">Min Ukuran</label>
+                                        <select id="select-large-size" class="custom-select">
+                                            <option value="50">&gt;= 50 MB</option>
+                                            <option value="100" selected>&gt;= 100 MB</option>
+                                            <option value="250">&gt;= 250 MB</option>
+                                            <option value="500">&gt;= 500 MB</option>
+                                            <option value="1000">&gt;= 1 GB</option>
+                                        </select>
+                                    </div>
+                                    <div class="control-pair">
+                                        <label for="select-large-type" class="control-label">Tipe</label>
+                                        <select id="select-large-type" class="custom-select">
+                                            <option value="all">Semua Tipe</option>
+                                            <option value="installer">Installer (.iso, .exe, .msi)</option>
+                                            <option value="archive">Arsip (.zip, .rar, .7z)</option>
+                                            <option value="video">Video (.mp4, .mkv)</option>
+                                            <option value="document">Dokumen / Project</option>
+                                        </select>
+                                    </div>
+                                    <div class="control-pair">
+                                        <label for="select-large-safety" class="control-label">Keamanan</label>
+                                        <select id="select-large-safety" class="custom-select">
+                                            <option value="all">Semua</option>
+                                            <option value="very_safe">Sangat Aman</option>
+                                            <option value="safe">Aman (Installer)</option>
+                                            <option value="caution">Perlu Review</option>
+                                            <option value="risky">Risiko Tinggi</option>
+                                        </select>
+                                    </div>
+                                    <div class="control-pair">
+                                        <label for="select-large-usage" class="control-label">Aktivitas</label>
+                                        <select id="select-large-usage" class="custom-select">
+                                            <option value="all">Semua</option>
+                                            <option value="dormant">Jarang / Lama</option>
+                                            <option value="frequent">Baru Dipakai</option>
+                                            <option value="unused">Lama (&gt;90 hari)</option>
+                                        </select>
+                                    </div>
+                                    <div class="control-pair">
+                                        <label for="select-large-sort" class="control-label">Urutkan</label>
+                                        <select id="select-large-sort" class="custom-select">
+                                            <option value="size_desc">Terbesar</option>
+                                            <option value="safety_desc">Paling Aman</option>
+                                            <option value="usage_asc">Paling Lama</option>
+                                            <option value="date_desc">Terbaru</option>
+                                        </select>
+                                    </div>
+                                </div>
+                                <div class="inline-controls">
+                                    <label class="inline-checkbox-label" for="chk-large-hidden">
+                                        <input type="checkbox" id="chk-large-hidden" checked>
+                                        <span>Sertakan tersembunyi</span>
+                                    </label>
+                                    <button type="button" id="btn-filter-large" class="btn btn-primary btn-sm">Pindai File Besar</button>
+                                    <button type="button" id="btn-large-select-safe" class="btn btn-secondary btn-sm">Pilih Yang Aman</button>
+                                    <button type="button" id="btn-large-delete-selected" class="btn btn-danger btn-sm" disabled>
+                                        Hapus (<span id="large-selected-count">0</span>)
+                                    </button>
+                                </div>
+                            </div>
+                        </div>
+
+                        <div id="large-files-container" class="card mt-3">
+                            <div class="card-header">
+                                <h3 class="card-title">Daftar File Besar</h3>
+                                <span id="large-count-badge" class="badge badge-neutral">0 File</span>
+                            </div>
+                            <div id="large-table-wrap" class="table-scroll-wrap">
+                                <div class="loading-placeholder">Klik Pindai File Besar untuk mencari file berukuran besar di seluruh disk.</div>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- Subtab 3B: Duplicates -->
+                    <div id="files-subview-duplicates" class="hidden">
+                        <div class="toolbar-card">
+                            <div class="toolbar-bottom">
+                                <div class="filter-controls-row">
+                                    <div class="control-pair">
+                                        <label for="select-dup-drive" class="control-label">Drive</label>
+                                        <select id="select-dup-drive" class="custom-select">
+                                            <option value="ALL">Semua Disk</option>
+                                        </select>
+                                    </div>
+                                    <div class="control-pair">
+                                        <label for="select-dup-min-size" class="control-label">Min Ukuran</label>
+                                        <select id="select-dup-min-size" class="custom-select">
+                                            <option value="0.1">&gt;= 100 KB</option>
+                                            <option value="1" selected>&gt;= 1 MB</option>
+                                            <option value="5">&gt;= 5 MB</option>
+                                            <option value="10">&gt;= 10 MB</option>
+                                            <option value="50">&gt;= 50 MB</option>
+                                        </select>
+                                    </div>
+                                    <label class="inline-checkbox-label" for="chk-dup-hidden">
+                                        <input type="checkbox" id="chk-dup-hidden" checked>
+                                        <span>Sertakan tersembunyi</span>
+                                    </label>
+                                </div>
+                                <div class="inline-controls">
+                                    <button type="button" id="btn-scan-duplicates" class="btn btn-primary btn-sm">Pindai Duplikat</button>
+                                    <button type="button" id="btn-dup-select-copies" class="btn btn-secondary btn-sm">Pilih Salinan Saja</button>
+                                    <button type="button" id="btn-dup-delete-selected" class="btn btn-danger btn-sm" disabled>
+                                        Hapus (<span id="dup-selected-count">0</span>)
+                                    </button>
+                                </div>
+                            </div>
+                        </div>
+
+                        <div class="software-kpi-grid mt-3">
+                            <div class="kpi-mini-card static-card">
+                                <div class="kpi-mini-label">Grup Duplikat</div>
+                                <div id="dup-stat-groups" class="kpi-mini-val">--</div>
+                                <div class="kpi-mini-sub">Verifikasi SHA-256</div>
+                            </div>
+                            <div class="kpi-mini-card static-card">
+                                <div class="kpi-mini-label">Salinan Berlebih</div>
+                                <div id="dup-stat-copies" class="kpi-mini-val">--</div>
+                                <div class="kpi-mini-sub">1 file asli tetap dipertahankan</div>
+                            </div>
+                            <div class="kpi-mini-card static-card">
+                                <div class="kpi-mini-label">Potensi Hemat</div>
+                                <div id="dup-stat-reclaim" class="kpi-mini-val">--</div>
+                                <div id="dup-stat-scanned" class="kpi-mini-sub">Siap dipindai</div>
+                            </div>
+                        </div>
+
+                        <div id="duplicates-container" class="categories-container mt-3">
+                            <div class="empty-state">
+                                <h3>Siap Mencari File Duplikat</h3>
+                                <p>Klik <strong>Pindai Duplikat</strong> untuk mencari salinan file identik di semua disk yang dipilih.</p>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- Subtab 3C: Project Dependencies -->
+                    <div id="files-subview-dependencies" class="hidden">
+                        <div class="toolbar-card">
+                            <div class="toolbar-bottom">
                                 <div class="control-pair">
-                                    <label for="select-large-drive" class="control-label">Drive</label>
-                                    <select id="select-large-drive" class="custom-select">
+                                    <label for="select-dep-drive" class="control-label">Drive</label>
+                                    <select id="select-dep-drive" class="custom-select">
                                         <option value="ALL">Semua Disk</option>
                                     </select>
                                 </div>
-                                <div class="control-pair">
-                                    <label for="select-large-size" class="control-label">Min Ukuran</label>
-                                    <select id="select-large-size" class="custom-select">
-                                        <option value="50">&gt;= 50 MB</option>
-                                        <option value="100" selected>&gt;= 100 MB</option>
-                                        <option value="250">&gt;= 250 MB</option>
-                                        <option value="500">&gt;= 500 MB</option>
-                                        <option value="1000">&gt;= 1 GB</option>
-                                    </select>
-                                </div>
-                                <div class="control-pair">
-                                    <label for="select-large-type" class="control-label">Tipe</label>
-                                    <select id="select-large-type" class="custom-select">
-                                        <option value="all">Semua Tipe</option>
-                                        <option value="installer">Installer (.iso, .exe, .msi)</option>
-                                        <option value="archive">Arsip (.zip, .rar, .7z)</option>
-                                        <option value="video">Video (.mp4, .mkv)</option>
-                                        <option value="document">Dokumen / Project</option>
-                                    </select>
-                                </div>
-                                <div class="control-pair">
-                                    <label for="select-large-safety" class="control-label">Keamanan</label>
-                                    <select id="select-large-safety" class="custom-select">
-                                        <option value="all">Semua</option>
-                                        <option value="very_safe">Sangat Aman</option>
-                                        <option value="safe">Aman (Installer)</option>
-                                        <option value="caution">Perlu Review</option>
-                                        <option value="risky">Risiko Tinggi</option>
-                                    </select>
-                                </div>
-                                <div class="control-pair">
-                                    <label for="select-large-usage" class="control-label">Aktivitas</label>
-                                    <select id="select-large-usage" class="custom-select">
-                                        <option value="all">Semua</option>
-                                        <option value="dormant">Jarang / Lama</option>
-                                        <option value="frequent">Baru Dipakai</option>
-                                        <option value="unused">Lama (&gt;90 hari)</option>
-                                    </select>
-                                </div>
-                                <div class="control-pair">
-                                    <label for="select-large-sort" class="control-label">Urutkan</label>
-                                    <select id="select-large-sort" class="custom-select">
-                                        <option value="size_desc">Terbesar</option>
-                                        <option value="safety_desc">Paling Aman</option>
-                                        <option value="usage_asc">Paling Lama</option>
-                                        <option value="date_desc">Terbaru</option>
-                                    </select>
+                                <button type="button" id="btn-scan-dependencies" class="btn btn-primary btn-sm">Pindai Proyek Dev</button>
+                            </div>
+                        </div>
+
+                        <div class="info-alert mt-3">
+                            Proyek yang tidak diubah selama 8 hari atau lebih ditandai <strong>Aman (Cache)</strong>, sedangkan proyek yang baru diedit dalam 7 hari terakhir ditandai <strong>Perlu Review</strong> agar Anda tidak perlu instal ulang saat sedang aktif mengerjakan.
+                        </div>
+
+                        <div class="card mt-3">
+                            <div class="card-header">
+                                <h3 class="card-title">Folder node_modules &amp; Virtualenv Terdeteksi</h3>
+                                <span id="dep-count-badge" class="badge badge-neutral">0 Folder</span>
+                            </div>
+                            <div id="dependencies-table-wrap" class="table-scroll-wrap">
+                                <div id="dep-loading-text" class="loading-placeholder">Klik Pindai Proyek Dev untuk memeriksa seluruh disk.</div>
+                            </div>
+                        </div>
+                    </div>
+                </section>
+
+                <!-- VIEW 4: APLIKASI & STARTUP -->
+                <section id="view-software_analyzer" class="view-panel" aria-label="Aplikasi Terpasang dan Startup">
+                    <div class="panel-header-box">
+                        <div>
+                            <h2 class="panel-title">Aplikasi Terpasang &amp; Program Startup</h2>
+                            <p class="panel-subtitle">Pantau aplikasi Win32 dan Microsoft Store berdasarkan aktivitas nyata (UserAssist, BAM, AppSwitched) serta kelola item startup.</p>
+                        </div>
+                        <div class="inline-controls">
+                            <button type="button" id="btn-open-win-apps" class="btn btn-secondary btn-sm">Buka Windows Apps Settings</button>
+                            <button type="button" id="btn-open-win-startup" class="btn btn-secondary btn-sm">Buka Windows Startup</button>
+                            <button type="button" id="btn-scan-software" class="btn btn-primary btn-sm">Scan Software</button>
+                            <button type="button" id="btn-scan-startup" class="btn btn-primary btn-sm hidden">Scan Startup</button>
+                        </div>
+                    </div>
+
+                    <div class="subtab-bar" role="tablist" aria-label="Sub-menu aplikasi">
+                        <button type="button" id="btn-sw-subtab-installed" class="subtab-btn active" onclick="switchSoftwareSubTab('installed')">
+                            Aplikasi Terpasang <span id="sw-subtab-count" class="badge badge-neutral">--</span>
+                        </button>
+                        <button type="button" id="btn-sw-subtab-startup" class="subtab-btn" onclick="switchSoftwareSubTab('startup')">
+                            Program Startup <span id="startup-subtab-count" class="badge badge-neutral">--</span>
+                        </button>
+                    </div>
+
+                    <div id="sw-subview-installed">
+                        <div class="software-kpi-grid">
+                            <button type="button" class="kpi-mini-card" onclick="quickFilterSoftware('all', 'all')">
+                                <span class="kpi-mini-label">Total Software</span>
+                                <span id="sw-stat-total" class="kpi-mini-val">--</span>
+                                <span id="sw-stat-drive-c" class="kpi-mini-sub">-- di Drive C:</span>
+                            </button>
+                            <button type="button" class="kpi-mini-card" onclick="quickFilterSoftware('all', 'frequent')">
+                                <span class="kpi-mini-label">Sering Dipakai</span>
+                                <span id="sw-stat-frequent" class="kpi-mini-val">--</span>
+                                <span class="kpi-mini-sub">Aktif digunakan</span>
+                            </button>
+                            <button type="button" class="kpi-mini-card" onclick="quickFilterSoftware('all', 'dormant')">
+                                <span class="kpi-mini-label">Jarang / Lama</span>
+                                <span id="sw-stat-unused" class="kpi-mini-val">--</span>
+                                <span class="kpi-mini-sub">Jarang dibuka</span>
+                            </button>
+                            <button type="button" class="kpi-mini-card" onclick="quickFilterSoftware('safe', 'all')">
+                                <span class="kpi-mini-label">Kandidat Uninstall Aman</span>
+                                <span id="sw-stat-safe" class="kpi-mini-val">--</span>
+                                <span id="sw-stat-reclaim" class="kpi-mini-sub">Potensi hemat C: --</span>
+                            </button>
+                            <button type="button" class="kpi-mini-card" onclick="quickFilterSoftware('do_not_delete', 'all')">
+                                <span class="kpi-mini-label">Sistem / Driver Vital</span>
+                                <span id="sw-stat-critical" class="kpi-mini-val">--</span>
+                                <span class="kpi-mini-sub">Dilindungi</span>
+                            </button>
+                        </div>
+
+                        <div class="toolbar-card mt-3">
+                            <div class="toolbar-bottom">
+                                <div class="filter-controls-row">
+                                    <div class="search-box compact-search">
+                                        <label for="sw-search-input" class="sr-only">Cari software atau publisher</label>
+                                        <input type="text" id="sw-search-input" placeholder="Cari software atau publisher...">
+                                    </div>
+                                    <div class="control-pair">
+                                        <label for="sw-filter-drive" class="control-label">Drive</label>
+                                        <select id="sw-filter-drive" class="custom-select">
+                                            <option value="all">Semua Drive</option>
+                                            <option value="C:">Hanya C:</option>
+                                            <option value="non_c">Selain C:</option>
+                                        </select>
+                                    </div>
+                                    <div class="control-pair">
+                                        <label for="sw-filter-source" class="control-label">Sumber</label>
+                                        <select id="sw-filter-source" class="custom-select">
+                                            <option value="all">Semua (Win32 + Store)</option>
+                                            <option value="Registry (Win32)">Desktop (Win32)</option>
+                                            <option value="Microsoft Store (UWP)">Microsoft Store (UWP)</option>
+                                        </select>
+                                    </div>
+                                    <div class="control-pair">
+                                        <label for="sw-filter-safety" class="control-label">Keamanan</label>
+                                        <select id="sw-filter-safety" class="custom-select">
+                                            <option value="all">Semua Status</option>
+                                            <option value="safe">Aman Uninstall</option>
+                                            <option value="caution">Perlu Review</option>
+                                            <option value="risky">Aktif Dipakai</option>
+                                            <option value="do_not_delete">Sistem / Jangan Hapus</option>
+                                        </select>
+                                    </div>
+                                    <div class="control-pair">
+                                        <label for="sw-filter-usage" class="control-label">Aktivitas</label>
+                                        <select id="sw-filter-usage" class="custom-select">
+                                            <option value="all">Semua</option>
+                                            <option value="dormant">Jarang / Lama</option>
+                                            <option value="frequent">Sering Dipakai</option>
+                                            <option value="occasional">Sesekali</option>
+                                            <option value="rare">Jarang</option>
+                                            <option value="unused">Lama Tidak Dipakai</option>
+                                        </select>
+                                    </div>
+                                    <div class="control-pair">
+                                        <label for="sw-sort-by" class="control-label">Urutkan</label>
+                                        <select id="sw-sort-by" class="custom-select">
+                                            <option value="size_desc">Ukuran Terbesar</option>
+                                            <option value="safety_desc">Paling Aman Uninstall</option>
+                                            <option value="usage_asc">Paling Jarang Dipakai</option>
+                                            <option value="usage_desc">Paling Sering Dipakai</option>
+                                            <option value="name_asc">Nama A-Z</option>
+                                        </select>
+                                    </div>
                                 </div>
                             </div>
-                            <div class="inline-controls">
-                                <label class="inline-checkbox-label" for="chk-large-hidden">
-                                    <input type="checkbox" id="chk-large-hidden" checked>
-                                    <span>Sertakan tersembunyi</span>
+                        </div>
+
+                        <div class="info-alert mt-3">
+                            Komponen runtime penting (Visual C++ Redistributable, .NET Runtime, driver GPU/Audio, Windows SDK) otomatis dikunci sebagai <strong>Sistem / Jangan Hapus</strong>.
+                        </div>
+
+                        <div class="card mt-3">
+                            <div class="card-header">
+                                <h3 class="card-title">Daftar Software Terpasang</h3>
+                                <span id="sw-count-badge" class="badge badge-neutral">0 Software</span>
+                            </div>
+                            <div id="software-table-wrap" class="table-scroll-wrap">
+                                <div class="loading-placeholder">Membaca daftar software dan telemetri Windows...</div>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div id="sw-subview-startup" class="hidden">
+                        <div class="software-kpi-grid">
+                            <button type="button" class="kpi-mini-card" onclick="quickFilterStartup('all', 'all')">
+                                <span class="kpi-mini-label">Total Item Startup</span>
+                                <span id="startup-stat-total" class="kpi-mini-val">--</span>
+                                <span id="startup-stat-scopes" class="kpi-mini-sub">-- User / -- System</span>
+                            </button>
+                            <button type="button" class="kpi-mini-card" onclick="quickFilterStartup('enabled', 'all')">
+                                <span class="kpi-mini-label">Aktif Saat Boot</span>
+                                <span id="startup-stat-enabled" class="kpi-mini-val">--</span>
+                                <span class="kpi-mini-sub">Berjalan saat login</span>
+                            </button>
+                            <button type="button" class="kpi-mini-card" onclick="quickFilterStartup('disabled', 'all')">
+                                <span class="kpi-mini-label">Dinonaktifkan</span>
+                                <span id="startup-stat-disabled" class="kpi-mini-val">--</span>
+                                <span class="kpi-mini-sub">Tidak membebani boot</span>
+                            </button>
+                            <button type="button" class="kpi-mini-card" onclick="quickFilterStartup('enabled', 'safe')">
+                                <span class="kpi-mini-label">Kandidat Nonaktif Aman</span>
+                                <span id="startup-stat-safe" class="kpi-mini-val">--</span>
+                                <span class="kpi-mini-sub">Bisa dimatikan via StartupApproved</span>
+                            </button>
+                            <button type="button" class="kpi-mini-card" onclick="quickFilterStartup('all', 'do_not_delete')">
+                                <span class="kpi-mini-label">Sistem / Keamanan</span>
+                                <span id="startup-stat-critical" class="kpi-mini-val">--</span>
+                                <span class="kpi-mini-sub">Dilindungi</span>
+                            </button>
+                        </div>
+
+                        <div class="toolbar-card mt-3">
+                            <div class="toolbar-bottom">
+                                <div class="filter-controls-row">
+                                    <div class="search-box compact-search">
+                                        <label for="startup-search-input" class="sr-only">Cari program startup</label>
+                                        <input type="text" id="startup-search-input" placeholder="Cari program startup atau path...">
+                                    </div>
+                                    <div class="control-pair">
+                                        <label for="startup-filter-status" class="control-label">Status Boot</label>
+                                        <select id="startup-filter-status" class="custom-select">
+                                            <option value="all">Semua</option>
+                                            <option value="enabled">Aktif Saat Boot</option>
+                                            <option value="disabled">Dinonaktifkan</option>
+                                        </select>
+                                    </div>
+                                    <div class="control-pair">
+                                        <label for="startup-filter-safety" class="control-label">Keamanan</label>
+                                        <select id="startup-filter-safety" class="custom-select">
+                                            <option value="all">Semua</option>
+                                            <option value="safe">Aman Dinonaktifkan</option>
+                                            <option value="caution">Perlu Review</option>
+                                            <option value="do_not_delete">Sistem / Jangan Ubah</option>
+                                        </select>
+                                    </div>
+                                    <div class="control-pair">
+                                        <label for="startup-sort-by" class="control-label">Urutkan</label>
+                                        <select id="startup-sort-by" class="custom-select">
+                                            <option value="recommended">Rekomendasi Nonaktif</option>
+                                            <option value="enabled_first">Aktif Teratas</option>
+                                            <option value="usage_asc">Paling Jarang Dipakai</option>
+                                            <option value="name_asc">Nama A-Z</option>
+                                        </select>
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+
+                        <div class="card mt-3">
+                            <div class="card-header">
+                                <h3 class="card-title">Daftar Program Startup Windows</h3>
+                                <span id="startup-count-badge" class="badge badge-neutral">0 Startup</span>
+                            </div>
+                            <div id="startup-table-wrap" class="table-scroll-wrap">
+                                <div class="loading-placeholder">Membaca Registry Run, Startup Folder, dan StartupApproved...</div>
+                            </div>
+                        </div>
+                    </div>
+                </section>
+
+                <!-- VIEW 5: ALAT SISTEM WINDOWS & RIWAYAT -->
+                <section id="view-system_tools" class="view-panel" aria-label="Alat Sistem Windows dan Riwayat">
+                    <div class="panel-header-box">
+                        <div>
+                            <h2 class="panel-title">Alat Sistem Windows &amp; Riwayat Pembersihan</h2>
+                            <p class="panel-subtitle">Pembersihan komponen update Windows (DISM WinSxS), penghapusan driver duplikat lama (pnputil), Hibernate, serta catatan riwayat.</p>
+                        </div>
+                    </div>
+
+                    <div class="subtab-bar" role="tablist" aria-label="Sub-menu sistem dan riwayat">
+                        <button type="button" id="btn-sys-subtab-tools" class="subtab-btn active" onclick="switchSystemSubTab('tools')">Alat Pemulihan Sistem &amp; Driver</button>
+                        <button type="button" id="btn-sys-subtab-history" class="subtab-btn" onclick="switchSystemSubTab('history')">
+                            Riwayat Pembersihan <span id="hist-subtab-count" class="badge badge-neutral">0</span>
+                        </button>
+                    </div>
+
+                    <div id="sys-subview-tools">
+                        <div class="system-tools-grid">
+                            <div class="card system-tool-card">
+                                <div class="tool-header">
+                                    <h3 class="tool-title">Pembersih Driver Duplikat Lama (DriverStore / pnputil)</h3>
+                                    <span class="safety-pill safe">Aman (Non-Aktif Saja)</span>
+                                </div>
+                                <p class="tool-desc">
+                                    Memindai paket driver lama dan salinan ganda di <code>DriverStore\FileRepository</code>. Hanya driver yang <strong>tidak terikat ke perangkat aktif</strong> dan memiliki salinan pengganti yang dipilih, lalu dihapus melalui <code>pnputil /delete-driver</code> tanpa <code>/force</code> (wajib Administrator).
+                                </p>
+                                <div id="driver-summary-text" class="hiber-status-box">
+                                    Klik Pindai Driver Duplikat untuk mengecek ukuran paket driver lama.
+                                </div>
+                                <div class="tool-actions">
+                                    <button type="button" id="btn-scan-drivers" class="btn btn-secondary btn-sm">Pindai Driver Duplikat</button>
+                                    <button type="button" id="btn-clean-drivers" class="btn btn-danger btn-sm" disabled>Hapus Driver Duplikat Aman</button>
+                                </div>
+                                <div id="drivers-table-wrap" class="table-scroll-wrap hidden"></div>
+                                <div id="driver-console-wrap" class="console-box hidden">
+                                    <div class="console-header">Log Eksekusi pnputil:</div>
+                                    <pre id="driver-console-output" class="console-output"></pre>
+                                </div>
+                            </div>
+
+                            <div class="card system-tool-card">
+                                <div class="tool-header">
+                                    <h3 class="tool-title">Pembersihan Komponen Update Windows (DISM WinSxS)</h3>
+                                    <span class="safety-pill very_safe">Bawaan Resmi Microsoft</span>
+                                </div>
+                                <p class="tool-desc">
+                                    Menganalisis dan membersihkan file komponen pembaruan Windows lama (<em>superseded</em>) di <code>C:\Windows\WinSxS</code> serta sisa transaksi <code>WinSxS\Temp</code> secara aman (wajib Administrator).
+                                </p>
+                                <div id="winsxs-metrics-box" class="hiber-status-box hidden"></div>
+                                <label class="inline-checkbox-label" for="chk-dism-restore">
+                                    <input type="checkbox" id="chk-dism-restore">
+                                    <span>Jalankan perbaikan store (<code>/RestoreHealth</code>) sebelum cleanup</span>
                                 </label>
-                                <button type="button" id="btn-filter-large" class="btn btn-primary btn-sm">Pindai File Besar</button>
-                                <button type="button" id="btn-large-select-safe" class="btn btn-secondary btn-sm">Pilih Yang Aman</button>
-                                <button type="button" id="btn-large-delete-selected" class="btn btn-danger btn-sm" disabled>
-                                    Hapus (<span id="large-selected-count">0</span>)
-                                </button>
+                                <div class="tool-actions">
+                                    <button type="button" id="btn-analyze-winsxs" class="btn btn-secondary btn-sm">Analisis Ukuran WinSxS</button>
+                                    <button type="button" id="btn-run-dism" class="btn btn-primary btn-sm">Jalankan DISM Cleanup</button>
+                                </div>
+                                <div id="dism-console-wrap" class="console-box hidden">
+                                    <div class="console-header">Output DISM:</div>
+                                    <pre id="dism-console-output" class="console-output"></pre>
+                                </div>
+                            </div>
+
+                            <div class="card system-tool-card">
+                                <div class="tool-header">
+                                    <h3 class="tool-title">Optimalisasi Hibernation (hiberfil.sys)</h3>
+                                    <span class="safety-pill safe">Nol Risiko</span>
+                                </div>
+                                <p class="tool-desc">
+                                    Mengurangi atau menonaktifkan file cadangan RAM <code>C:\hiberfil.sys</code> untuk langsung membebaskan ruang disk (wajib Administrator).
+                                </p>
+                                <div class="hiber-status-box">
+                                    <div class="hiber-status-row">
+                                        <span>Status Hibernation</span>
+                                        <strong id="hiber-status-val">Memeriksa...</strong>
+                                    </div>
+                                    <div class="hiber-status-row">
+                                        <span>Ukuran hiberfil.sys</span>
+                                        <strong id="hiber-size-val">0 B</strong>
+                                    </div>
+                                </div>
+                                <div class="tool-actions">
+                                    <button type="button" id="btn-hiber-off" class="btn btn-outline-danger btn-sm">Matikan Hibernate</button>
+                                    <button type="button" id="btn-hiber-reduced" class="btn btn-secondary btn-sm">Kurangi Ukuran 50%</button>
+                                </div>
+                            </div>
+
+                            <div class="card system-tool-card">
+                                <div class="tool-header">
+                                    <h3 class="tool-title">Windows Disk Cleanup (cleanmgr)</h3>
+                                    <span class="safety-pill very_safe">Utilitas Resmi</span>
+                                </div>
+                                <p class="tool-desc">
+                                    Membuka utilitas bawaan Windows Disk Cleanup untuk drive yang sedang aktif dipantau.
+                                </p>
+                                <div class="tool-actions">
+                                    <button type="button" id="btn-launch-cleanmgr" class="btn btn-secondary btn-sm">Buka Disk Cleanup</button>
+                                </div>
                             </div>
                         </div>
                     </div>
 
-                    <div id="large-files-container" class="card mt-3">
-                        <div class="card-header">
-                            <h3 class="card-title">Daftar File Besar</h3>
-                            <span id="large-count-badge" class="badge badge-neutral">0 File</span>
+                    <div id="sys-subview-history" class="hidden">
+                        <div class="toolbar-card">
+                            <div class="toolbar-bottom">
+                                <span class="control-label">Catatan pembersihan non-simulasi yang pernah dilakukan</span>
+                                <div class="inline-controls">
+                                    <button type="button" id="btn-refresh-history" class="btn btn-secondary btn-sm">Muat Ulang</button>
+                                    <button type="button" id="btn-clear-history" class="btn btn-outline-danger btn-sm">Kosongkan Riwayat</button>
+                                </div>
+                            </div>
                         </div>
-                        <div id="large-table-wrap" class="table-scroll-wrap">
-                            <div class="loading-placeholder">Klik Pindai File Besar untuk mencari file berukuran besar di seluruh disk.</div>
+
+                        <div class="software-kpi-grid mt-3">
+                            <div class="kpi-mini-card static-card">
+                                <div class="kpi-mini-label">Total Ruang Diselamatkan</div>
+                                <div id="hist-stat-freed" class="kpi-mini-val">0 B</div>
+                                <div class="kpi-mini-sub">Akumulasi pembersihan</div>
+                            </div>
+                            <div class="kpi-mini-card static-card">
+                                <div class="kpi-mini-label">Jumlah Sesi</div>
+                                <div id="hist-stat-runs" class="kpi-mini-val">0</div>
+                                <div class="kpi-mini-sub">Eksekusi nyata</div>
+                            </div>
+                            <div class="kpi-mini-card static-card">
+                                <div class="kpi-mini-label">Item Dihapus</div>
+                                <div id="hist-stat-items" class="kpi-mini-val">0</div>
+                                <div class="kpi-mini-sub">File dan folder</div>
+                            </div>
+                            <div class="kpi-mini-card static-card">
+                                <div class="kpi-mini-label">Recycle vs Permanen</div>
+                                <div id="hist-stat-modes" class="kpi-mini-val">0 / 0</div>
+                                <div class="kpi-mini-sub">Perbandingan mode</div>
+                            </div>
+                        </div>
+
+                        <div class="card mt-3">
+                            <div class="card-header">
+                                <h3 class="card-title">Log Aktivitas Terkini</h3>
+                                <span id="hist-count-badge" class="badge badge-neutral">0 Entri</span>
+                            </div>
+                            <div id="history-table-wrap" class="table-scroll-wrap">
+                                <div class="loading-placeholder">Belum ada riwayat pembersihan yang tercatat.</div>
+                            </div>
                         </div>
                     </div>
+                </section>
+            </main>
+
+            <footer class="app-footer">
+                <div class="footer-left">
+                    <span>DiskPurge v4.0</span>
+                    <span class="safe-tag">Proteksi Sistem Aktif: System32, WinSxS, Servicing, Installer, dan Program Files dilarang dihapus langsung</span>
                 </div>
-
-                <!-- Subtab 3B: Duplicates -->
-                <div id="files-subview-duplicates" class="hidden">
-                    <div class="toolbar-card">
-                        <div class="toolbar-bottom">
-                            <div class="filter-controls-row">
-                                <div class="control-pair">
-                                    <label for="select-dup-drive" class="control-label">Drive</label>
-                                    <select id="select-dup-drive" class="custom-select">
-                                        <option value="ALL">Semua Disk</option>
-                                    </select>
-                                </div>
-                                <div class="control-pair">
-                                    <label for="select-dup-min-size" class="control-label">Min Ukuran</label>
-                                    <select id="select-dup-min-size" class="custom-select">
-                                        <option value="0.1">&gt;= 100 KB</option>
-                                        <option value="1" selected>&gt;= 1 MB</option>
-                                        <option value="5">&gt;= 5 MB</option>
-                                        <option value="10">&gt;= 10 MB</option>
-                                        <option value="50">&gt;= 50 MB</option>
-                                    </select>
-                                </div>
-                                <label class="inline-checkbox-label" for="chk-dup-hidden">
-                                    <input type="checkbox" id="chk-dup-hidden" checked>
-                                    <span>Sertakan tersembunyi</span>
-                                </label>
-                            </div>
-                            <div class="inline-controls">
-                                <button type="button" id="btn-scan-duplicates" class="btn btn-primary btn-sm">Pindai Duplikat</button>
-                                <button type="button" id="btn-dup-select-copies" class="btn btn-secondary btn-sm">Pilih Salinan Saja</button>
-                                <button type="button" id="btn-dup-delete-selected" class="btn btn-danger btn-sm" disabled>
-                                    Hapus (<span id="dup-selected-count">0</span>)
-                                </button>
-                            </div>
-                        </div>
-                    </div>
-
-                    <div class="software-kpi-grid mt-3">
-                        <div class="kpi-mini-card static-card">
-                            <div class="kpi-mini-label">Grup Duplikat</div>
-                            <div id="dup-stat-groups" class="kpi-mini-val">--</div>
-                            <div class="kpi-mini-sub">Verifikasi SHA-256</div>
-                        </div>
-                        <div class="kpi-mini-card static-card">
-                            <div class="kpi-mini-label">Salinan Berlebih</div>
-                            <div id="dup-stat-copies" class="kpi-mini-val">--</div>
-                            <div class="kpi-mini-sub">1 file asli tetap dipertahankan</div>
-                        </div>
-                        <div class="kpi-mini-card static-card">
-                            <div class="kpi-mini-label">Potensi Hemat</div>
-                            <div id="dup-stat-reclaim" class="kpi-mini-val">--</div>
-                            <div id="dup-stat-scanned" class="kpi-mini-sub">Siap dipindai</div>
-                        </div>
-                    </div>
-
-                    <div id="duplicates-container" class="categories-container mt-3">
-                        <div class="empty-state">
-                            <h3>Siap Mencari File Duplikat</h3>
-                            <p>Klik <strong>Pindai Duplikat</strong> untuk mencari salinan file identik di semua disk yang dipilih.</p>
-                        </div>
-                    </div>
-                </div>
-
-                <!-- Subtab 3C: Project Dependencies -->
-                <div id="files-subview-dependencies" class="hidden">
-                    <div class="toolbar-card">
-                        <div class="toolbar-bottom">
-                            <div class="control-pair">
-                                <label for="select-dep-drive" class="control-label">Drive</label>
-                                <select id="select-dep-drive" class="custom-select">
-                                    <option value="ALL">Semua Disk</option>
-                                </select>
-                            </div>
-                            <button type="button" id="btn-scan-dependencies" class="btn btn-primary btn-sm">Pindai Proyek Dev</button>
-                        </div>
-                    </div>
-
-                    <div class="info-alert mt-3">
-                        Proyek yang tidak diubah selama 8 hari atau lebih ditandai <strong>Aman (Cache)</strong>, sedangkan proyek yang baru diedit dalam 7 hari terakhir ditandai <strong>Perlu Review</strong> agar Anda tidak perlu instal ulang saat sedang aktif mengerjakan.
-                    </div>
-
-                    <div class="card mt-3">
-                        <div class="card-header">
-                            <h3 class="card-title">Folder node_modules &amp; Virtualenv Terdeteksi</h3>
-                            <span id="dep-count-badge" class="badge badge-neutral">0 Folder</span>
-                        </div>
-                        <div id="dependencies-table-wrap" class="table-scroll-wrap">
-                            <div id="dep-loading-text" class="loading-placeholder">Klik Pindai Proyek Dev untuk memeriksa seluruh disk.</div>
-                        </div>
-                    </div>
-                </div>
-            </section>
-
-            <!-- VIEW 4: APLIKASI & STARTUP -->
-            <section id="view-software_analyzer" class="view-panel" aria-label="Aplikasi Terpasang dan Startup">
-                <div class="panel-header-box">
-                    <div>
-                        <h2 class="panel-title">Aplikasi Terpasang &amp; Program Startup</h2>
-                        <p class="panel-subtitle">Pantau aplikasi Win32 dan Microsoft Store berdasarkan aktivitas nyata (UserAssist, BAM, AppSwitched) serta kelola item startup.</p>
-                    </div>
-                    <div class="inline-controls">
-                        <button type="button" id="btn-open-win-apps" class="btn btn-secondary btn-sm">Buka Windows Apps Settings</button>
-                        <button type="button" id="btn-open-win-startup" class="btn btn-secondary btn-sm">Buka Windows Startup</button>
-                        <button type="button" id="btn-scan-software" class="btn btn-primary btn-sm">Scan Software</button>
-                        <button type="button" id="btn-scan-startup" class="btn btn-primary btn-sm hidden">Scan Startup</button>
-                    </div>
-                </div>
-
-                <div class="subtab-bar" role="tablist" aria-label="Sub-menu aplikasi">
-                    <button type="button" id="btn-sw-subtab-installed" class="subtab-btn active" onclick="switchSoftwareSubTab('installed')">
-                        Aplikasi Terpasang <span id="sw-subtab-count" class="badge badge-neutral">--</span>
-                    </button>
-                    <button type="button" id="btn-sw-subtab-startup" class="subtab-btn" onclick="switchSoftwareSubTab('startup')">
-                        Program Startup <span id="startup-subtab-count" class="badge badge-neutral">--</span>
-                    </button>
-                </div>
-
-                <div id="sw-subview-installed">
-                    <div class="software-kpi-grid">
-                        <button type="button" class="kpi-mini-card" onclick="quickFilterSoftware('all', 'all')">
-                            <span class="kpi-mini-label">Total Software</span>
-                            <span id="sw-stat-total" class="kpi-mini-val">--</span>
-                            <span id="sw-stat-drive-c" class="kpi-mini-sub">-- di Drive C:</span>
-                        </button>
-                        <button type="button" class="kpi-mini-card" onclick="quickFilterSoftware('all', 'frequent')">
-                            <span class="kpi-mini-label">Sering Dipakai</span>
-                            <span id="sw-stat-frequent" class="kpi-mini-val">--</span>
-                            <span class="kpi-mini-sub">Aktif digunakan</span>
-                        </button>
-                        <button type="button" class="kpi-mini-card" onclick="quickFilterSoftware('all', 'dormant')">
-                            <span class="kpi-mini-label">Jarang / Lama</span>
-                            <span id="sw-stat-unused" class="kpi-mini-val">--</span>
-                            <span class="kpi-mini-sub">Jarang dibuka</span>
-                        </button>
-                        <button type="button" class="kpi-mini-card" onclick="quickFilterSoftware('safe', 'all')">
-                            <span class="kpi-mini-label">Kandidat Uninstall Aman</span>
-                            <span id="sw-stat-safe" class="kpi-mini-val">--</span>
-                            <span id="sw-stat-reclaim" class="kpi-mini-sub">Potensi hemat C: --</span>
-                        </button>
-                        <button type="button" class="kpi-mini-card" onclick="quickFilterSoftware('do_not_delete', 'all')">
-                            <span class="kpi-mini-label">Sistem / Driver Vital</span>
-                            <span id="sw-stat-critical" class="kpi-mini-val">--</span>
-                            <span class="kpi-mini-sub">Dilindungi</span>
-                        </button>
-                    </div>
-
-                    <div class="toolbar-card mt-3">
-                        <div class="toolbar-bottom">
-                            <div class="filter-controls-row">
-                                <div class="search-box compact-search">
-                                    <label for="sw-search-input" class="sr-only">Cari software atau publisher</label>
-                                    <input type="text" id="sw-search-input" placeholder="Cari software atau publisher...">
-                                </div>
-                                <div class="control-pair">
-                                    <label for="sw-filter-drive" class="control-label">Drive</label>
-                                    <select id="sw-filter-drive" class="custom-select">
-                                        <option value="all">Semua Drive</option>
-                                        <option value="C:">Hanya C:</option>
-                                        <option value="non_c">Selain C:</option>
-                                    </select>
-                                </div>
-                                <div class="control-pair">
-                                    <label for="sw-filter-source" class="control-label">Sumber</label>
-                                    <select id="sw-filter-source" class="custom-select">
-                                        <option value="all">Semua (Win32 + Store)</option>
-                                        <option value="Registry (Win32)">Desktop (Win32)</option>
-                                        <option value="Microsoft Store (UWP)">Microsoft Store (UWP)</option>
-                                    </select>
-                                </div>
-                                <div class="control-pair">
-                                    <label for="sw-filter-safety" class="control-label">Keamanan</label>
-                                    <select id="sw-filter-safety" class="custom-select">
-                                        <option value="all">Semua Status</option>
-                                        <option value="safe">Aman Uninstall</option>
-                                        <option value="caution">Perlu Review</option>
-                                        <option value="risky">Aktif Dipakai</option>
-                                        <option value="do_not_delete">Sistem / Jangan Hapus</option>
-                                    </select>
-                                </div>
-                                <div class="control-pair">
-                                    <label for="sw-filter-usage" class="control-label">Aktivitas</label>
-                                    <select id="sw-filter-usage" class="custom-select">
-                                        <option value="all">Semua</option>
-                                        <option value="dormant">Jarang / Lama</option>
-                                        <option value="frequent">Sering Dipakai</option>
-                                        <option value="occasional">Sesekali</option>
-                                        <option value="rare">Jarang</option>
-                                        <option value="unused">Lama Tidak Dipakai</option>
-                                    </select>
-                                </div>
-                                <div class="control-pair">
-                                    <label for="sw-sort-by" class="control-label">Urutkan</label>
-                                    <select id="sw-sort-by" class="custom-select">
-                                        <option value="size_desc">Ukuran Terbesar</option>
-                                        <option value="safety_desc">Paling Aman Uninstall</option>
-                                        <option value="usage_asc">Paling Jarang Dipakai</option>
-                                        <option value="usage_desc">Paling Sering Dipakai</option>
-                                        <option value="name_asc">Nama A-Z</option>
-                                    </select>
-                                </div>
-                            </div>
-                        </div>
-                    </div>
-
-                    <div class="info-alert mt-3">
-                        Komponen runtime penting (Visual C++ Redistributable, .NET Runtime, driver GPU/Audio, Windows SDK) otomatis dikunci sebagai <strong>Sistem / Jangan Hapus</strong>.
-                    </div>
-
-                    <div class="card mt-3">
-                        <div class="card-header">
-                            <h3 class="card-title">Daftar Software Terpasang</h3>
-                            <span id="sw-count-badge" class="badge badge-neutral">0 Software</span>
-                        </div>
-                        <div id="software-table-wrap" class="table-scroll-wrap">
-                            <div class="loading-placeholder">Membaca daftar software dan telemetri Windows...</div>
-                        </div>
-                    </div>
-                </div>
-
-                <div id="sw-subview-startup" class="hidden">
-                    <div class="software-kpi-grid">
-                        <button type="button" class="kpi-mini-card" onclick="quickFilterStartup('all', 'all')">
-                            <span class="kpi-mini-label">Total Item Startup</span>
-                            <span id="startup-stat-total" class="kpi-mini-val">--</span>
-                            <span id="startup-stat-scopes" class="kpi-mini-sub">-- User / -- System</span>
-                        </button>
-                        <button type="button" class="kpi-mini-card" onclick="quickFilterStartup('enabled', 'all')">
-                            <span class="kpi-mini-label">Aktif Saat Boot</span>
-                            <span id="startup-stat-enabled" class="kpi-mini-val">--</span>
-                            <span class="kpi-mini-sub">Berjalan saat login</span>
-                        </button>
-                        <button type="button" class="kpi-mini-card" onclick="quickFilterStartup('disabled', 'all')">
-                            <span class="kpi-mini-label">Dinonaktifkan</span>
-                            <span id="startup-stat-disabled" class="kpi-mini-val">--</span>
-                            <span class="kpi-mini-sub">Tidak membebani boot</span>
-                        </button>
-                        <button type="button" class="kpi-mini-card" onclick="quickFilterStartup('enabled', 'safe')">
-                            <span class="kpi-mini-label">Kandidat Nonaktif Aman</span>
-                            <span id="startup-stat-safe" class="kpi-mini-val">--</span>
-                            <span class="kpi-mini-sub">Bisa dimatikan via StartupApproved</span>
-                        </button>
-                        <button type="button" class="kpi-mini-card" onclick="quickFilterStartup('all', 'do_not_delete')">
-                            <span class="kpi-mini-label">Sistem / Keamanan</span>
-                            <span id="startup-stat-critical" class="kpi-mini-val">--</span>
-                            <span class="kpi-mini-sub">Dilindungi</span>
-                        </button>
-                    </div>
-
-                    <div class="toolbar-card mt-3">
-                        <div class="toolbar-bottom">
-                            <div class="filter-controls-row">
-                                <div class="search-box compact-search">
-                                    <label for="startup-search-input" class="sr-only">Cari program startup</label>
-                                    <input type="text" id="startup-search-input" placeholder="Cari program startup atau path...">
-                                </div>
-                                <div class="control-pair">
-                                    <label for="startup-filter-status" class="control-label">Status Boot</label>
-                                    <select id="startup-filter-status" class="custom-select">
-                                        <option value="all">Semua</option>
-                                        <option value="enabled">Aktif Saat Boot</option>
-                                        <option value="disabled">Dinonaktifkan</option>
-                                    </select>
-                                </div>
-                                <div class="control-pair">
-                                    <label for="startup-filter-safety" class="control-label">Keamanan</label>
-                                    <select id="startup-filter-safety" class="custom-select">
-                                        <option value="all">Semua</option>
-                                        <option value="safe">Aman Dinonaktifkan</option>
-                                        <option value="caution">Perlu Review</option>
-                                        <option value="do_not_delete">Sistem / Jangan Ubah</option>
-                                    </select>
-                                </div>
-                                <div class="control-pair">
-                                    <label for="startup-sort-by" class="control-label">Urutkan</label>
-                                    <select id="startup-sort-by" class="custom-select">
-                                        <option value="recommended">Rekomendasi Nonaktif</option>
-                                        <option value="enabled_first">Aktif Teratas</option>
-                                        <option value="usage_asc">Paling Jarang Dipakai</option>
-                                        <option value="name_asc">Nama A-Z</option>
-                                    </select>
-                                </div>
-                            </div>
-                        </div>
-                    </div>
-
-                    <div class="card mt-3">
-                        <div class="card-header">
-                            <h3 class="card-title">Daftar Program Startup Windows</h3>
-                            <span id="startup-count-badge" class="badge badge-neutral">0 Startup</span>
-                        </div>
-                        <div id="startup-table-wrap" class="table-scroll-wrap">
-                            <div class="loading-placeholder">Membaca Registry Run, Startup Folder, dan StartupApproved...</div>
-                        </div>
-                    </div>
-                </div>
-            </section>
-
-            <!-- VIEW 5: ALAT SISTEM WINDOWS & RIWAYAT -->
-            <section id="view-system_tools" class="view-panel" aria-label="Alat Sistem Windows dan Riwayat">
-                <div class="panel-header-box">
-                    <div>
-                        <h2 class="panel-title">Alat Sistem Windows &amp; Riwayat Pembersihan</h2>
-                        <p class="panel-subtitle">Pembersihan komponen update Windows (DISM WinSxS), penghapusan driver duplikat lama (pnputil), Hibernate, serta catatan riwayat.</p>
-                    </div>
-                </div>
-
-                <div class="subtab-bar" role="tablist" aria-label="Sub-menu sistem dan riwayat">
-                    <button type="button" id="btn-sys-subtab-tools" class="subtab-btn active" onclick="switchSystemSubTab('tools')">Alat Pemulihan Sistem &amp; Driver</button>
-                    <button type="button" id="btn-sys-subtab-history" class="subtab-btn" onclick="switchSystemSubTab('history')">
-                        Riwayat Pembersihan <span id="hist-subtab-count" class="badge badge-neutral">0</span>
-                    </button>
-                </div>
-
-                <div id="sys-subview-tools">
-                    <div class="system-tools-grid">
-                        <div class="card system-tool-card">
-                            <div class="tool-header">
-                                <h3 class="tool-title">Pembersih Driver Duplikat Lama (DriverStore / pnputil)</h3>
-                                <span class="safety-pill safe">Aman (Non-Aktif Saja)</span>
-                            </div>
-                            <p class="tool-desc">
-                                Memindai paket driver lama dan salinan ganda di <code>DriverStore\FileRepository</code>. Hanya driver yang <strong>tidak terikat ke perangkat aktif</strong> dan memiliki salinan pengganti yang dipilih, lalu dihapus melalui <code>pnputil /delete-driver</code> tanpa <code>/force</code> (wajib Administrator).
-                            </p>
-                            <div id="driver-summary-text" class="hiber-status-box">
-                                Klik Pindai Driver Duplikat untuk mengecek ukuran paket driver lama.
-                            </div>
-                            <div class="tool-actions">
-                                <button type="button" id="btn-scan-drivers" class="btn btn-secondary btn-sm">Pindai Driver Duplikat</button>
-                                <button type="button" id="btn-clean-drivers" class="btn btn-danger btn-sm" disabled>Hapus Driver Duplikat Aman</button>
-                            </div>
-                            <div id="drivers-table-wrap" class="table-scroll-wrap hidden"></div>
-                            <div id="driver-console-wrap" class="console-box hidden">
-                                <div class="console-header">Log Eksekusi pnputil:</div>
-                                <pre id="driver-console-output" class="console-output"></pre>
-                            </div>
-                        </div>
-
-                        <div class="card system-tool-card">
-                            <div class="tool-header">
-                                <h3 class="tool-title">Pembersihan Komponen Update Windows (DISM WinSxS)</h3>
-                                <span class="safety-pill very_safe">Bawaan Resmi Microsoft</span>
-                            </div>
-                            <p class="tool-desc">
-                                Menganalisis dan membersihkan file komponen pembaruan Windows lama (<em>superseded</em>) di <code>C:\Windows\WinSxS</code> serta sisa transaksi <code>WinSxS\Temp</code> secara aman (wajib Administrator).
-                            </p>
-                            <div id="winsxs-metrics-box" class="hiber-status-box hidden"></div>
-                            <label class="inline-checkbox-label" for="chk-dism-restore">
-                                <input type="checkbox" id="chk-dism-restore">
-                                <span>Jalankan perbaikan store (<code>/RestoreHealth</code>) sebelum cleanup</span>
-                            </label>
-                            <div class="tool-actions">
-                                <button type="button" id="btn-analyze-winsxs" class="btn btn-secondary btn-sm">Analisis Ukuran WinSxS</button>
-                                <button type="button" id="btn-run-dism" class="btn btn-primary btn-sm">Jalankan DISM Cleanup</button>
-                            </div>
-                            <div id="dism-console-wrap" class="console-box hidden">
-                                <div class="console-header">Output DISM:</div>
-                                <pre id="dism-console-output" class="console-output"></pre>
-                            </div>
-                        </div>
-
-                        <div class="card system-tool-card">
-                            <div class="tool-header">
-                                <h3 class="tool-title">Optimalisasi Hibernation (hiberfil.sys)</h3>
-                                <span class="safety-pill safe">Nol Risiko</span>
-                            </div>
-                            <p class="tool-desc">
-                                Mengurangi atau menonaktifkan file cadangan RAM <code>C:\hiberfil.sys</code> untuk langsung membebaskan ruang disk (wajib Administrator).
-                            </p>
-                            <div class="hiber-status-box">
-                                <div class="hiber-status-row">
-                                    <span>Status Hibernation</span>
-                                    <strong id="hiber-status-val">Memeriksa...</strong>
-                                </div>
-                                <div class="hiber-status-row">
-                                    <span>Ukuran hiberfil.sys</span>
-                                    <strong id="hiber-size-val">0 B</strong>
-                                </div>
-                            </div>
-                            <div class="tool-actions">
-                                <button type="button" id="btn-hiber-off" class="btn btn-outline-danger btn-sm">Matikan Hibernate</button>
-                                <button type="button" id="btn-hiber-reduced" class="btn btn-secondary btn-sm">Kurangi Ukuran 50%</button>
-                            </div>
-                        </div>
-
-                        <div class="card system-tool-card">
-                            <div class="tool-header">
-                                <h3 class="tool-title">Windows Disk Cleanup (cleanmgr)</h3>
-                                <span class="safety-pill very_safe">Utilitas Resmi</span>
-                            </div>
-                            <p class="tool-desc">
-                                Membuka utilitas bawaan Windows Disk Cleanup untuk drive yang sedang aktif dipantau.
-                            </p>
-                            <div class="tool-actions">
-                                <button type="button" id="btn-launch-cleanmgr" class="btn btn-secondary btn-sm">Buka Disk Cleanup</button>
-                            </div>
-                        </div>
-                    </div>
-                </div>
-
-                <div id="sys-subview-history" class="hidden">
-                    <div class="toolbar-card">
-                        <div class="toolbar-bottom">
-                            <span class="control-label">Catatan pembersihan non-simulasi yang pernah dilakukan</span>
-                            <div class="inline-controls">
-                                <button type="button" id="btn-refresh-history" class="btn btn-secondary btn-sm">Muat Ulang</button>
-                                <button type="button" id="btn-clear-history" class="btn btn-outline-danger btn-sm">Kosongkan Riwayat</button>
-                            </div>
-                        </div>
-                    </div>
-
-                    <div class="software-kpi-grid mt-3">
-                        <div class="kpi-mini-card static-card">
-                            <div class="kpi-mini-label">Total Ruang Diselamatkan</div>
-                            <div id="hist-stat-freed" class="kpi-mini-val">0 B</div>
-                            <div class="kpi-mini-sub">Akumulasi pembersihan</div>
-                        </div>
-                        <div class="kpi-mini-card static-card">
-                            <div class="kpi-mini-label">Jumlah Sesi</div>
-                            <div id="hist-stat-runs" class="kpi-mini-val">0</div>
-                            <div class="kpi-mini-sub">Eksekusi nyata</div>
-                        </div>
-                        <div class="kpi-mini-card static-card">
-                            <div class="kpi-mini-label">Item Dihapus</div>
-                            <div id="hist-stat-items" class="kpi-mini-val">0</div>
-                            <div class="kpi-mini-sub">File dan folder</div>
-                        </div>
-                        <div class="kpi-mini-card static-card">
-                            <div class="kpi-mini-label">Recycle vs Permanen</div>
-                            <div id="hist-stat-modes" class="kpi-mini-val">0 / 0</div>
-                            <div class="kpi-mini-sub">Perbandingan mode</div>
-                        </div>
-                    </div>
-
-                    <div class="card mt-3">
-                        <div class="card-header">
-                            <h3 class="card-title">Log Aktivitas Terkini</h3>
-                            <span id="hist-count-badge" class="badge badge-neutral">0 Entri</span>
-                        </div>
-                        <div id="history-table-wrap" class="table-scroll-wrap">
-                            <div class="loading-placeholder">Belum ada riwayat pembersihan yang tercatat.</div>
-                        </div>
-                    </div>
-                </div>
-            </section>
-
-        </main>
-
-        <footer class="app-footer">
-            <div class="footer-left">
-                <span>DiskPurge v4.0</span>
-                <span class="safe-tag">Proteksi Sistem Aktif: System32, WinSxS, Servicing, Installer, dan Program Files dilarang dihapus langsung</span>
-            </div>
-            <button type="button" id="btn-refresh-status" class="btn btn-ghost btn-xs">Refresh Kapasitas Disk</button>
-        </footer>
+                <button type="button" id="btn-refresh-status" class="btn btn-ghost btn-xs">Refresh Kapasitas Disk</button>
+            </footer>
+        </div>
     </div>
 
     <div id="confirm-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="modal-title-heading">
