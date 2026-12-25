@@ -62,7 +62,16 @@ def _get_scan_status_snapshot():
         return dict(_scan_job_state)
 
 
-def _start_async_scan(inc_large: bool = False, min_large: int = 100):
+_active_server = None
+_active_port = 5231
+
+
+def _start_async_scan(
+    inc_large: bool = False,
+    min_large: int = 100,
+    drive: str = "ALL",
+    include_hidden: bool = True,
+):
     with _scan_lock:
         if _scan_job_state["status"] == "running":
             snap = dict(_scan_job_state)
@@ -105,6 +114,8 @@ def _start_async_scan(inc_large: bool = False, min_large: int = 100):
                 include_large_files=inc_large,
                 min_large_mb=min_large,
                 progress_callback=_on_progress,
+                drive=drive,
+                include_hidden=include_hidden,
             )
             with _scan_lock:
                 if _scan_job_state["job_id"] == job_id:
@@ -193,8 +204,15 @@ class CleanerHTTPHandler(BaseHTTPRequestHandler):
                 min_large = int(query.get("min_large", ["100"])[0])
             except ValueError:
                 min_large = 100
+            drive_q = query.get("drive", ["ALL"])[0]
+            inc_hidden = query.get("include_hidden", ["true"])[0].lower() == "true"
 
-            result = scanner.scan_all(include_large_files=inc_large, min_large_mb=min_large)
+            result = scanner.scan_all(
+                include_large_files=inc_large,
+                min_large_mb=min_large,
+                drive=drive_q,
+                include_hidden=inc_hidden,
+            )
             self.send_json(result, is_head=is_head)
             return
 
@@ -207,12 +225,17 @@ class CleanerHTTPHandler(BaseHTTPRequestHandler):
             filter_type = query.get("filter_type", ["all"])[0]
             safety_filter = query.get("safety", ["all"])[0]
             usage_filter = query.get("usage", ["all"])[0]
-            res = scanner.scan_large_files(
-                min_size_mb=min_large,
-                filter_type=filter_type,
-                safety_filter=safety_filter,
-                usage_filter=usage_filter,
-            )
+            kwargs = {
+                "min_size_mb": min_large,
+                "filter_type": filter_type,
+                "safety_filter": safety_filter,
+                "usage_filter": usage_filter,
+            }
+            if "drive" in query:
+                kwargs["drive"] = query["drive"][0]
+            if "include_hidden" in query:
+                kwargs["include_hidden"] = query["include_hidden"][0].lower() == "true"
+            res = scanner.scan_large_files(**kwargs)
             self.send_json({"status": "success", "result": res}, is_head=is_head)
             return
 
@@ -234,13 +257,21 @@ class CleanerHTTPHandler(BaseHTTPRequestHandler):
                 min_mb = float(query.get("min_mb", ["1"])[0])
             except ValueError:
                 min_mb = 1.0
-            res = DuplicateScanner(user_profile=scanner.user_profile).scan_duplicates(min_size_mb=min_mb)
+            kwargs = {"min_size_mb": min_mb}
+            if "drive" in query:
+                kwargs["drive"] = query["drive"][0]
+            if "include_hidden" in query:
+                kwargs["include_hidden"] = query["include_hidden"][0].lower() == "true"
+            res = DuplicateScanner(user_profile=scanner.user_profile).scan_duplicates(**kwargs)
             self.send_json(res, is_head=is_head)
             return
 
-        # API: Project Dependencies (node_modules & .venv)
+        # API: Project Dependencies (node_modules & .venv across drives)
         if path == "/api/scan-dependencies":
-            res = DependencyScanner.scan_dependencies()
+            if "drive" in query:
+                res = DependencyScanner.scan_dependencies(drive=query["drive"][0])
+            else:
+                res = DependencyScanner.scan_dependencies()
             self.send_json(res, is_head=is_head)
             return
 
@@ -275,6 +306,18 @@ class CleanerHTTPHandler(BaseHTTPRequestHandler):
         if path == "/api/system-tools/status":
             res = WindowsSystemOptimizer.get_summary()
             self.send_json({"status": "success", "summary": res}, is_head=is_head)
+            return
+
+        # API: WinSxS DISM Component Store Analysis
+        if path == "/api/system-tools/winsxs-analyze":
+            res = WindowsSystemOptimizer.analyze_winsxs()
+            self.send_json(res, is_head=is_head)
+            return
+
+        # API: DriverStore Duplicate Drivers Scan
+        if path == "/api/system-tools/drivers":
+            res = WindowsSystemOptimizer.scan_duplicate_drivers()
+            self.send_json(res, is_head=is_head)
             return
 
         # API: Health Check
@@ -344,7 +387,12 @@ class CleanerHTTPHandler(BaseHTTPRequestHandler):
                 min_large = int(payload.get("min_large", 100) or 100)
             except (TypeError, ValueError):
                 min_large = 100
-            snap = _start_async_scan(inc_large=inc_large, min_large=min_large)
+            kwargs = {"inc_large": inc_large, "min_large": min_large}
+            if "drive" in payload:
+                kwargs["drive"] = str(payload["drive"] or "ALL")
+            if "include_hidden" in payload:
+                kwargs["include_hidden"] = bool(payload["include_hidden"])
+            snap = _start_async_scan(**kwargs)
             self.send_json({"status": "started", **snap})
             return
 
@@ -489,20 +537,71 @@ class CleanerHTTPHandler(BaseHTTPRequestHandler):
 
         # API: System Tools - DISM WinSxS Cleanup
         if path == "/api/system-tools/dism":
-            res = WindowsSystemOptimizer.run_dism_cleanup()
+            restore_health = bool(payload.get("restore_health", False))
+            disk_before = get_disk_info("C:")
+            res = WindowsSystemOptimizer.run_dism_cleanup(restore_health=restore_health)
+            if res.get("status") == "success":
+                disk_after = res.get("new_disk_info") or get_disk_info("C:")
+                delta = max(0, int((disk_after.get("free_bytes", 0) or 0) - (disk_before.get("free_bytes", 0) or 0)))
+                if delta > 0:
+                    history_manager.record_event(
+                        action="dism_cleanup",
+                        freed_bytes=delta,
+                        deleted_count=1,
+                        delete_mode="permanent",
+                        drive="C:",
+                        detail="Pembersihan WinSxS Component Store (DISM)",
+                        free_before_gb=disk_before.get("free_gb", 0.0),
+                        free_after_gb=disk_after.get("free_gb", 0.0),
+                    )
+            self.send_json(res)
+            return
+
+        # API: System Tools - Clean Duplicate Inactive DriverStore Packages (pnputil)
+        if path == "/api/system-tools/drivers/clean":
+            pubs = payload.get("published_names")
+            disk_before = get_disk_info("C:")
+            res = WindowsSystemOptimizer.clean_duplicate_drivers(published_names=pubs)
+            if res.get("status") == "success" and res.get("deleted_count", 0) > 0:
+                disk_after = res.get("new_disk_info") or get_disk_info("C:")
+                history_manager.record_event(
+                    action="clean_drivers",
+                    freed_bytes=res.get("freed_bytes", 0),
+                    deleted_count=res.get("deleted_count", 0),
+                    skipped_count=res.get("skipped_count", 0),
+                    delete_mode="permanent",
+                    drive="C:",
+                    detail=f"Hapus {res.get('deleted_count', 0)} driver duplikat lama (pnputil)",
+                    free_before_gb=disk_before.get("free_gb", 0.0),
+                    free_after_gb=disk_after.get("free_gb", 0.0),
+                )
             self.send_json(res)
             return
 
         # API: System Tools - Launch Cleanmgr
         if path == "/api/system-tools/cleanmgr":
-            opened = WindowsSystemOptimizer.launch_cleanmgr()
+            drv = str(payload.get("drive", "C:") or "C:")
+            opened = WindowsSystemOptimizer.launch_cleanmgr(drv)
             self.send_json({"status": "success" if opened else "failed", "opened": opened})
             return
 
-        # API: System Tools - Elevate to Admin
+        # API: System Tools - Elevate to Admin (hands off port cleanly to elevated instance)
         if path == "/api/system-tools/elevate":
-            elevated = restart_as_admin()
-            self.send_json({"status": "success" if elevated else "failed", "elevated": elevated})
+            elevated = restart_as_admin(port=_active_port, no_browser=True)
+            self.send_json({
+                "status": "success" if elevated else "failed",
+                "elevated": elevated,
+                "reloading": bool(elevated and _active_server is not None),
+            })
+            if elevated and _active_server is not None:
+                srv = _active_server
+                def _shutdown_old():
+                    time.sleep(0.35)
+                    try:
+                        srv.shutdown()
+                    except Exception:
+                        pass
+                threading.Thread(target=_shutdown_old, daemon=True).start()
             return
 
         self.send_error(404, "Endpoint Not Found")
@@ -525,12 +624,15 @@ def find_available_port(start_port=5231, max_tries=20):
     return start_port
 
 def run_server(port=None, auto_open_browser=True):
+    global _active_server, _active_port
     if port is None:
         port = find_available_port(5231)
 
     ThreadingHTTPServer.allow_reuse_address = True
     server_address = ("127.0.0.1", port)
     httpd = ThreadingHTTPServer(server_address, CleanerHTTPHandler)
+    _active_server = httpd
+    _active_port = port
     url = f"http://127.0.0.1:{port}"
 
     try:
@@ -541,33 +643,36 @@ def run_server(port=None, auto_open_browser=True):
     except Exception:
         pass
 
-    admin_str = "[ADMINISTRATOR]" if is_admin() else "[STANDARD USER]"
-    print("=" * 60)
-    print(f"  [+] DISKPURGE C: - ADVANCED WINDOWS DISK OPTIMIZER {admin_str}")
-    print("=" * 60)
-    print(f"  Aplikasi aktif di : {url}")
-    print(f"  Direktori Static   : {STATIC_DIR}")
-    print("  Tekan Ctrl + C untuk mematikan aplikasi.")
-    print("=" * 60)
+    admin_str = "ADMINISTRATOR" if is_admin() else "STANDARD USER"
+    print(f"DiskPurge Server ({admin_str}) aktif di: {url}")
+    print(f"Direktori static: {STATIC_DIR}")
+    print("Tekan Ctrl + C untuk menghentikan server.")
 
     if auto_open_browser:
         def _open():
-            time.sleep(1.0)
+            time.sleep(0.9)
             webbrowser.open(url)
         threading.Thread(target=_open, daemon=True).start()
 
     try:
         httpd.serve_forever()
     except KeyboardInterrupt:
-        print("\n[INFO] Mematikan server...")
+        print("\nMematikan server...")
+    finally:
         httpd.server_close()
-        print("[INFO] Server telah dinonaktifkan.")
+        _active_server = None
 
 if __name__ == "__main__":
+    no_elevate = "--no-elevate" in sys.argv
     auto_open = "--no-browser" not in sys.argv
     port_arg = None
     for arg in sys.argv[1:]:
         if arg.isdigit():
             port_arg = int(arg)
             break
+
+    if not no_elevate and auto_open and not is_admin():
+        if restart_as_admin(port=port_arg, no_browser=False, extra_args=sys.argv[1:]):
+            sys.exit(0)
+
     run_server(port=port_arg, auto_open_browser=auto_open)
