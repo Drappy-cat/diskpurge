@@ -380,6 +380,68 @@ class TestJunkScannerSafetyAndCleaning(unittest.TestCase):
         self.assertIn("adobe_media_cache", targets)
         self.assertEqual(targets["adobe_media_cache"]["safety"], "safe")
 
+    def test_shadow_copy_and_vhdx_guards_and_parsing(self):
+        import os
+        import tempfile
+        from core.cleaner import WindowsSystemOptimizer
+
+        with patch("core.cleaner.is_admin", return_value=False):
+            shd_non_admin = WindowsSystemOptimizer.scan_shadow_copies()
+            del_non_admin = WindowsSystemOptimizer.clean_oldest_shadow_copy("C:")
+            cmp_non_admin = WindowsSystemOptimizer.compact_vhdx(r"C:\Users\u\ext4.vhdx")
+        self.assertEqual(shd_non_admin["status"], "requires_admin")
+        self.assertEqual(del_non_admin["status"], "error")
+        self.assertEqual(cmp_non_admin["status"], "error")
+
+        storage_out = "\n".join([
+            "For volume: (C:)\\\\?\\Volume{abc}\\",
+            "  Used Shadow Copy Storage space: 4.50 GB (2%)",
+            "  Allocated Shadow Copy Storage space: 5.00 GB (2%)",
+            "  Maximum Shadow Copy Storage space: 10.00 GB (5%)",
+        ])
+        shadows_out = "Shadow Copy ID: {111}\nShadow Copy ID: {222}\n"
+        called = []
+
+        def _fake_vss(cmd, *args, **kwargs):
+            called.append(list(cmd))
+            class _R:
+                returncode = 0
+                stderr = ""
+                stdout = storage_out if "shadowstorage" in cmd else (shadows_out if "shadows" in cmd else "ok")
+            return _R()
+
+        with patch("core.cleaner.is_admin", return_value=True), \
+             patch("core.cleaner.subprocess.run", side_effect=_fake_vss):
+            scan_s = WindowsSystemOptimizer.scan_shadow_copies()
+            clean_s = WindowsSystemOptimizer.clean_oldest_shadow_copy("C:")
+        self.assertEqual(scan_s["status"], "success")
+        self.assertEqual(scan_s["shadows_count"], 2)
+        self.assertEqual(scan_s["storages"][0]["volume"], "C:")
+        self.assertEqual(clean_s["status"], "success")
+        del_cmds = [c for c in called if "delete" in c]
+        self.assertEqual(del_cmds, [["vssadmin", "delete", "shadows", "/for=C:", "/oldest", "/quiet"]])
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            bad_vhdx = os.path.join(tmpdir, "random_vm.vhdx")
+            with open(bad_vhdx, "wb") as f:
+                f.write(b"\x00" * 64)
+            with patch("core.cleaner.is_admin", return_value=True):
+                bad_res = WindowsSystemOptimizer.compact_vhdx(bad_vhdx)
+            self.assertEqual(bad_res["status"], "error")
+
+            ext4 = os.path.join(tmpdir, "ext4.vhdx")
+            with open(ext4, "wb") as f:
+                f.write(b"\x00" * 128)
+            with patch.dict(os.environ, {"LOCALAPPDATA": tmpdir, "USERPROFILE": tmpdir}), \
+                 patch("core.cleaner.is_admin", return_value=True), \
+                 patch("core.cleaner.subprocess.run") as m_dp:
+                m_dp.return_value.returncode = 0
+                m_dp.return_value.stdout = "DiskPart successfully compacted the virtual disk file."
+                m_dp.return_value.stderr = ""
+                ok_res = WindowsSystemOptimizer.compact_vhdx(ext4)
+            self.assertEqual(ok_res["status"], "success")
+            self.assertTrue(any("diskpart" in str(c[0][0]) for c in m_dp.call_args_list))
+
 
 if __name__ == "__main__":
     unittest.main()

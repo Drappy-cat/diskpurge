@@ -311,6 +311,9 @@ function initEventListeners() {
     document.getElementById('btn-hiber-off').addEventListener('click', () => setHibernation('off'));
     document.getElementById('btn-hiber-reduced').addEventListener('click', () => setHibernation('reduced'));
     document.getElementById('btn-launch-cleanmgr').addEventListener('click', () => launchCleanmgr());
+    document.getElementById('btn-scan-shadow').addEventListener('click', () => fetchShadowCopies(true));
+    document.getElementById('btn-clean-shadow').addEventListener('click', () => cleanOldestShadowCopy());
+    document.getElementById('btn-scan-vhdx').addEventListener('click', () => fetchVhdxStores(true));
     document.getElementById('btn-export-hist-csv').addEventListener('click', () => downloadHistoryExport('csv'));
     document.getElementById('btn-export-hist-json').addEventListener('click', () => downloadHistoryExport('json'));
     document.getElementById('btn-refresh-history').addEventListener('click', () => fetchCleaningHistory(true));
@@ -2254,6 +2257,151 @@ async function launchCleanmgr() {
     }
 }
 
+async function fetchShadowCopies(forceMsg = false) {
+    const box = document.getElementById('shadow-status-box');
+    const cleanBtn = document.getElementById('btn-clean-shadow');
+    const cWrap = document.getElementById('shadow-console-wrap');
+    const cOut = document.getElementById('shadow-console-output');
+    box.textContent = 'Memeriksa Volume Shadow Copy (vssadmin)...';
+    cleanBtn.disabled = true;
+
+    try {
+        const res = await fetch('/api/system-tools/shadow-copies');
+        const data = await res.json();
+        if (data.status === 'success') {
+            const storages = data.storages || [];
+            const lines = storages.map(s =>
+                `<div class="hiber-status-row"><span>${escapeHtml(s.volume)}</span><strong>${escapeHtml(s.used)} / Maks ${escapeHtml(s.max)}</strong></div>`
+            ).join('');
+            box.innerHTML = lines || `<div>Snapshot terdeteksi: ${data.shadows_count || 0}</div>`;
+            if (data.output) {
+                cWrap.classList.remove('hidden');
+                cOut.textContent = data.output;
+            }
+            cleanBtn.disabled = (data.shadows_count || 0) === 0;
+            if (forceMsg) showToast(`Ditemukan ${data.shadows_count || 0} snapshot Shadow Copy.`, 'info');
+        } else {
+            box.textContent = data.message || 'Butuh akses Administrator.';
+            if (forceMsg) showToast(data.message || 'Gagal memeriksa Shadow Copy.', 'error');
+        }
+    } catch (err) {
+        box.textContent = `Error: ${err.message}`;
+    }
+}
+
+async function cleanOldestShadowCopy() {
+    const drv = state.activeDrive || 'C:';
+    if (!confirm(`Hapus 1 snapshot Shadow Copy terlama di Drive ${drv}? Restore point yang lebih baru tetap dipertahankan.`)) return;
+    const cleanBtn = document.getElementById('btn-clean-shadow');
+    const cWrap = document.getElementById('shadow-console-wrap');
+    const cOut = document.getElementById('shadow-console-output');
+    cleanBtn.disabled = true;
+
+    try {
+        const res = await fetch('/api/system-tools/shadow-copies/clean', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ drive: drv }),
+        });
+        const data = await res.json();
+        cWrap.classList.remove('hidden');
+        cOut.textContent = (data.message || '') + '\n\n' + (data.output || '');
+        if (data.status === 'success') {
+            showToast(data.message + ' Memindai ulang...', 'success');
+            await rescanAfterDeletion('shadow');
+        } else {
+            showToast(data.message || 'Gagal menghapus Shadow Copy.', 'error');
+        }
+    } catch (err) {
+        showToast(`Error: ${err.message}`, 'error');
+    } finally {
+        cleanBtn.disabled = false;
+    }
+}
+
+async function fetchVhdxStores(forceMsg = false) {
+    const box = document.getElementById('vhdx-summary-box');
+    const wrap = document.getElementById('vhdx-table-wrap');
+    box.textContent = 'Memindai disk virtual WSL2 dan Docker Desktop...';
+    wrap.classList.add('hidden');
+
+    try {
+        const res = await fetch('/api/system-tools/vhdx');
+        const data = await res.json();
+        const items = data.items || [];
+        if (items.length === 0) {
+            box.textContent = 'Tidak ditemukan virtual disk WSL2 (ext4.vhdx) atau Docker Desktop.';
+            return;
+        }
+        box.textContent = `Ditemukan ${items.length} file VHDX dengan total ukuran ${data.total_formatted}.`;
+        wrap.classList.remove('hidden');
+        wrap.innerHTML = `
+            <table class="items-table">
+                <thead>
+                    <tr>
+                        <th>Tipe &amp; Lokasi</th>
+                        <th style="width: 72px;">Disk</th>
+                        <th style="width: 110px;">Ukuran</th>
+                        <th style="width: 130px; text-align: right;">Aksi</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    ${items.map(it => `
+                        <tr>
+                            <td>
+                                <div class="file-meta-name">${escapeHtml(it.kind)}</div>
+                                <div class="file-meta-path">${escapeHtml(it.path)}</div>
+                            </td>
+                            <td class="mono-cell">${escapeHtml(it.drive)}</td>
+                            <td class="file-size-cell">${escapeHtml(it.size_formatted)}</td>
+                            <td style="text-align: right;">
+                                <button type="button" class="btn btn-primary btn-xs" data-path="${encodeURIComponent(it.path)}" onclick="compactVhdxEncoded(this)">
+                                    Compact VHDX
+                                </button>
+                            </td>
+                        </tr>
+                    `).join('')}
+                </tbody>
+            </table>
+        `;
+        if (forceMsg) showToast(`Ditemukan ${items.length} file VHDX (${data.total_formatted}).`, 'info');
+    } catch (err) {
+        box.textContent = `Error: ${err.message}`;
+    }
+}
+
+window.compactVhdxEncoded = async function(btn) {
+    const p = decodeURIComponent(btn.getAttribute('data-path'));
+    if (!confirm(`Kompresi VHDX akan menjalankan 'wsl --shutdown' terlebih dahulu lalu menjalankan 'diskpart compact' pada:\n${p}\n\nLanjutkan?`)) return;
+
+    const cWrap = document.getElementById('vhdx-console-wrap');
+    const cOut = document.getElementById('vhdx-console-output');
+    btn.disabled = true;
+    cWrap.classList.remove('hidden');
+    cOut.textContent = 'Menghentikan WSL2 dan memadatkan blok kosong VHDX (mohon tunggu)...';
+
+    try {
+        const res = await fetch('/api/system-tools/vhdx/compact', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ path: p }),
+        });
+        const data = await res.json();
+        cOut.textContent = (data.message || '') + '\n\n' + (data.output || '');
+        if (data.status === 'success') {
+            showToast(data.message + ' Memindai ulang...', 'success');
+            await rescanAfterDeletion('vhdx');
+        } else {
+            showToast(data.message || 'Gagal kompresi VHDX.', 'error');
+        }
+    } catch (err) {
+        cOut.textContent = `Error: ${err.message}`;
+        showToast(`Error: ${err.message}`, 'error');
+    } finally {
+        btn.disabled = false;
+    }
+};
+
 async function elevateToAdmin() {
     showToast('Meminta izin Administrator melalui Windows UAC...', 'info');
     try {
@@ -2696,6 +2844,10 @@ async function rescanAfterDeletion(scope = 'junk') {
         }
     } else if (scope === 'drivers') {
         await fetchDuplicateDrivers(false);
+    } else if (scope === 'shadow') {
+        await fetchShadowCopies(false);
+    } else if (scope === 'vhdx') {
+        await fetchVhdxStores(false);
     } else if (scope === 'dism' || scope === 'hibernation') {
         await fetchSystemToolsStatus();
         if (scope === 'dism') {

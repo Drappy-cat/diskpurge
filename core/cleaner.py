@@ -745,6 +745,214 @@ class WindowsSystemOptimizer:
             "disk": get_disk_c_info()
         }
 
+    @staticmethod
+    def scan_shadow_copies() -> Dict[str, Any]:
+        """Inspect Volume Shadow Copy storage and snapshots via vssadmin (requires Admin)."""
+        if not is_admin():
+            return {
+                "status": "requires_admin",
+                "message": "Memeriksa Volume Shadow Copy (vssadmin) memerlukan hak akses Administrator.",
+                "storages": [],
+                "shadows_count": 0,
+            }
+        try:
+            stor_res = subprocess.run(["vssadmin", "list", "shadowstorage"], capture_output=True, text=True, timeout=20)
+            shd_res = subprocess.run(["vssadmin", "list", "shadows"], capture_output=True, text=True, timeout=20)
+        except subprocess.TimeoutExpired:
+            return {"status": "error", "message": "Perintah vssadmin melebihi batas waktu.", "storages": [], "shadows_count": 0}
+        except Exception as e:
+            return {"status": "error", "message": str(e), "storages": [], "shadows_count": 0}
+
+        stor_out = (stor_res.stdout or "") + ("\n" + stor_res.stderr if stor_res.stderr else "")
+        shd_out = (shd_res.stdout or "") + ("\n" + shd_res.stderr if shd_res.stderr else "")
+
+        storages: List[Dict[str, str]] = []
+        curr: Dict[str, str] = {}
+        for line in stor_out.splitlines():
+            s = line.strip()
+            low = s.lower()
+            if low.startswith("for volume:"):
+                if curr.get("volume"):
+                    storages.append(curr)
+                m = re.search(r"\(([A-Z]:)\)", s, re.I)
+                curr = {"volume": (m.group(1).upper() if m else s.split(":", 1)[1].strip()), "used": "-", "allocated": "-", "max": "-"}
+            elif low.startswith("used shadow copy storage space:") and curr:
+                curr["used"] = s.split(":", 1)[1].strip()
+            elif low.startswith("allocated shadow copy storage space:") and curr:
+                curr["allocated"] = s.split(":", 1)[1].strip()
+            elif low.startswith("maximum shadow copy storage space:") and curr:
+                curr["max"] = s.split(":", 1)[1].strip()
+        if curr.get("volume"):
+            storages.append(curr)
+
+        shadows_count = len(re.findall(r"(?im)^\s*Shadow Copy ID:", shd_out))
+        return {
+            "status": "success",
+            "is_admin": True,
+            "storages": storages,
+            "shadows_count": shadows_count,
+            "output": (stor_out.strip() + "\n\n" + shd_out.strip()).strip(),
+        }
+
+    @staticmethod
+    def clean_oldest_shadow_copy(drive: str = "C:") -> Dict[str, Any]:
+        """Safely delete ONLY the oldest Volume Shadow Copy snapshot on the given drive."""
+        if not is_admin():
+            return {"status": "error", "message": "Menghapus Shadow Copy memerlukan hak akses Administrator."}
+        drv = f"{str(drive or 'C:').strip()[0].upper()}:"
+        if not re.match(r"^[A-Z]:$", drv):
+            return {"status": "error", "message": "Drive tidak valid."}
+        try:
+            res = subprocess.run(
+                ["vssadmin", "delete", "shadows", f"/for={drv}", "/oldest", "/quiet"],
+                capture_output=True,
+                text=True,
+                timeout=60,
+            )
+            out = (res.stdout or "") + ("\n" + res.stderr if res.stderr else "")
+            if res.returncode == 0:
+                return {
+                    "status": "success",
+                    "drive": drv,
+                    "message": f"Snapshot Shadow Copy terlama di Drive {drv} berhasil dihapus.",
+                    "output": out.strip(),
+                    "new_disk_info": get_disk_info(drv),
+                }
+            return {
+                "status": "error",
+                "drive": drv,
+                "message": out.strip() or f"vssadmin gagal (kode {res.returncode}).",
+                "output": out.strip(),
+            }
+        except Exception as e:
+            return {"status": "error", "message": str(e)}
+
+    @staticmethod
+    def scan_vhdx_stores() -> Dict[str, Any]:
+        """Discover WSL2 distro (ext4.vhdx) and Docker Desktop (docker_data.vhdx) virtual disks."""
+        local_appdata = os.environ.get("LOCALAPPDATA", "")
+        user_profile = os.environ.get("USERPROFILE", "")
+        candidates: List[Tuple[str, str]] = []
+
+        if local_appdata and os.path.isdir(os.path.join(local_appdata, "Packages")):
+            try:
+                with os.scandir(os.path.join(local_appdata, "Packages")) as it:
+                    for pkg in it:
+                        if pkg.is_dir(follow_symlinks=False):
+                            p = os.path.join(pkg.path, "LocalState", "ext4.vhdx")
+                            if os.path.isfile(p):
+                                candidates.append((f"WSL2 ({pkg.name.split('_')[0]})", p))
+            except OSError:
+                pass
+
+        for docker_sub in (r"Docker\wsl\disk\docker_data.vhdx", r"Docker\wsl\data\ext4.vhdx"):
+            if local_appdata:
+                dp = os.path.join(local_appdata, docker_sub)
+                if os.path.isfile(dp):
+                    candidates.append(("Docker Desktop VHDX", dp))
+
+        if user_profile and os.path.isdir(user_profile):
+            for base_sub in (".wsl", "WSL", "Docker"):
+                root_c = os.path.join(user_profile, base_sub)
+                if os.path.isdir(root_c):
+                    for r, _, files in os.walk(root_c):
+                        for fn in files:
+                            if fn.lower() in ("ext4.vhdx", "docker_data.vhdx"):
+                                candidates.append(("WSL2 / User VHDX", os.path.join(r, fn)))
+
+        seen = set()
+        items: List[Dict[str, Any]] = []
+        total_bytes = 0
+        for kind, p in candidates:
+            norm = os.path.normcase(os.path.normpath(p))
+            if norm in seen:
+                continue
+            seen.add(norm)
+            try:
+                st = os.stat(p)
+                sz = st.st_size
+            except OSError:
+                continue
+            total_bytes += sz
+            drv = f"{p[0].upper()}:" if len(p) >= 2 and p[1] == ":" else "C:"
+            items.append({
+                "kind": kind,
+                "name": os.path.basename(p),
+                "path": p,
+                "drive": drv,
+                "size_bytes": sz,
+                "size_formatted": JunkScanner.format_size(sz),
+            })
+
+        items.sort(key=lambda x: x["size_bytes"], reverse=True)
+        return {
+            "status": "success",
+            "is_admin": is_admin(),
+            "total_items": len(items),
+            "total_bytes": total_bytes,
+            "total_formatted": JunkScanner.format_size(total_bytes),
+            "items": items,
+        }
+
+    @staticmethod
+    def compact_vhdx(vhdx_path: str) -> Dict[str, Any]:
+        """
+        Safely shut down WSL2 and compact a WSL2/Docker .vhdx virtual disk via diskpart.
+        Strictly restricts target path to allowlisted WSL2/Docker VHDX locations.
+        """
+        if not is_admin():
+            return {"status": "error", "message": "Kompresi VHDX (diskpart) memerlukan hak akses Administrator."}
+        raw = str(vhdx_path or "").strip()
+        if not raw or any(ch in raw for ch in ('"', "\n", "\r")):
+            return {"status": "error", "message": "Path VHDX tidak valid."}
+        norm = os.path.normcase(os.path.normpath(raw))
+        base = os.path.basename(norm)
+        if base not in ("ext4.vhdx", "docker_data.vhdx") or not os.path.isfile(raw):
+            return {"status": "error", "message": "Hanya file VHDX milik WSL2 (ext4.vhdx) atau Docker Desktop (docker_data.vhdx) yang diizinkan."}
+
+        local_appdata = os.path.normcase(os.path.normpath(os.environ.get("LOCALAPPDATA", "")))
+        user_profile = os.path.normcase(os.path.normpath(os.environ.get("USERPROFILE", "")))
+        allowed_roots = tuple(r for r in (local_appdata, user_profile) if r and os.path.isdir(r))
+        if not allowed_roots or not any(norm.startswith(r + "\\") for r in allowed_roots):
+            return {"status": "error", "message": "Lokasi VHDX berada di luar direktori pengguna yang diizinkan."}
+
+        import tempfile
+        before_bytes = os.path.getsize(raw)
+        script_path = ""
+        try:
+            subprocess.run(["wsl.exe", "--shutdown"], capture_output=True, text=True, timeout=20)
+            fd, script_path = tempfile.mkstemp(suffix=".txt", prefix="diskpurge_vhdx_")
+            with os.fdopen(fd, "w", encoding="utf-8") as fh:
+                fh.write(f'select vdisk file="{raw}"\nattach vdisk readonly\ncompact vdisk\ndetach vdisk\nexit\n')
+            res = subprocess.run(["diskpart", "/s", script_path], capture_output=True, text=True, timeout=300)
+            out = (res.stdout or "") + ("\n" + res.stderr if res.stderr else "")
+            if res.returncode != 0:
+                return {"status": "error", "message": out.strip() or f"diskpart gagal (kode {res.returncode}).", "output": out.strip()}
+            after_bytes = os.path.getsize(raw)
+            freed = max(0, before_bytes - after_bytes)
+            drv = f"{raw[0].upper()}:" if len(raw) >= 2 and raw[1] == ":" else "C:"
+            return {
+                "status": "success",
+                "path": raw,
+                "before_bytes": before_bytes,
+                "after_bytes": after_bytes,
+                "freed_bytes": freed,
+                "freed_formatted": JunkScanner.format_size(freed),
+                "message": f"Kompresi selesai: {JunkScanner.format_size(before_bytes)} -> {JunkScanner.format_size(after_bytes)} (hemat {JunkScanner.format_size(freed)}).",
+                "output": out.strip(),
+                "new_disk_info": get_disk_info(drv),
+            }
+        except subprocess.TimeoutExpired:
+            return {"status": "error", "message": "Kompresi VHDX melebihi batas waktu (5 menit)."}
+        except Exception as e:
+            return {"status": "error", "message": str(e)}
+        finally:
+            if script_path and os.path.exists(script_path):
+                try:
+                    os.remove(script_path)
+                except OSError:
+                    pass
+
 
 class StorageAnalyzer:
     """

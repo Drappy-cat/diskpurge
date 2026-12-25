@@ -912,6 +912,48 @@
                                     <button type="button" id="btn-launch-cleanmgr" class="btn btn-secondary btn-sm">Buka Disk Cleanup</button>
                                 </div>
                             </div>
+
+                            <div class="card system-tool-card">
+                                <div class="tool-header">
+                                    <h3 class="tool-title">Volume Shadow Copy &amp; Restore Point (vssadmin)</h3>
+                                    <span class="safety-pill caution">Admin Saja</span>
+                                </div>
+                                <p class="tool-desc">
+                                    Memantau penggunaan ruang tersembunyi di <code>System Volume Information</code>. Hanya menghapus <strong>1 snapshot terlama</strong> per eksekusi sehingga restore point terbaru tetap tersimpan.
+                                </p>
+                                <div id="shadow-status-box" class="hiber-status-box">
+                                    Klik Periksa Shadow Copy untuk melihat kuota penyimpanan per drive.
+                                </div>
+                                <div class="tool-actions">
+                                    <button type="button" id="btn-scan-shadow" class="btn btn-secondary btn-sm">Periksa Shadow Copy</button>
+                                    <button type="button" id="btn-clean-shadow" class="btn btn-outline-danger btn-sm" disabled>Hapus 1 Snapshot Terlama</button>
+                                </div>
+                                <div id="shadow-console-wrap" class="console-box hidden">
+                                    <div class="console-header">Output vssadmin:</div>
+                                    <pre id="shadow-console-output" class="console-output"></pre>
+                                </div>
+                            </div>
+
+                            <div class="card system-tool-card">
+                                <div class="tool-header">
+                                    <h3 class="tool-title">Kompresi Disk Virtual WSL2 &amp; Docker (.vhdx)</h3>
+                                    <span class="safety-pill safe">Aman (Padatkan Ruang Kosong)</span>
+                                </div>
+                                <p class="tool-desc">
+                                    Mendeteksi disk virtual <code>ext4.vhdx</code> / <code>docker_data.vhdx</code> yang membengkak dan mengembalikan blok kosong ke Windows via <code>diskpart compact</code> (menghentikan WSL2 sementara, wajib Administrator).
+                                </p>
+                                <div id="vhdx-summary-box" class="hiber-status-box">
+                                    Klik Pindai VHDX untuk memeriksa ukuran virtual disk WSL2 / Docker.
+                                </div>
+                                <div class="tool-actions">
+                                    <button type="button" id="btn-scan-vhdx" class="btn btn-secondary btn-sm">Pindai VHDX</button>
+                                </div>
+                                <div id="vhdx-table-wrap" class="table-scroll-wrap hidden"></div>
+                                <div id="vhdx-console-wrap" class="console-box hidden">
+                                    <div class="console-header">Output diskpart:</div>
+                                    <pre id="vhdx-console-output" class="console-output"></pre>
+                                </div>
+                            </div>
                         </div>
                     </div>
 

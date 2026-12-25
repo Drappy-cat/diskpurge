@@ -365,6 +365,18 @@ class CleanerHTTPHandler(BaseHTTPRequestHandler):
             self.send_json(res, is_head=is_head)
             return
 
+        # API: Volume Shadow Copy Storage Inspector
+        if path == "/api/system-tools/shadow-copies":
+            res = WindowsSystemOptimizer.scan_shadow_copies()
+            self.send_json(res, is_head=is_head)
+            return
+
+        # API: WSL2 & Docker Desktop VHDX Inspector
+        if path == "/api/system-tools/vhdx":
+            res = WindowsSystemOptimizer.scan_vhdx_stores()
+            self.send_json(res, is_head=is_head)
+            return
+
         # API: Health Check
         if path == "/api/ping":
             self.send_json({"status": "pong", "version": "3.6.0", "is_admin": is_admin()}, is_head=is_head)
@@ -659,6 +671,49 @@ class CleanerHTTPHandler(BaseHTTPRequestHandler):
             drv = str(payload.get("drive", "C:") or "C:")
             opened = WindowsSystemOptimizer.launch_cleanmgr(drv)
             self.send_json({"status": "success" if opened else "failed", "opened": opened})
+            return
+
+        # API: System Tools - Clean Oldest Volume Shadow Copy
+        if path == "/api/system-tools/shadow-copies/clean":
+            drv = str(payload.get("drive", "C:") or "C:").strip().upper()[:2]
+            disk_before = get_disk_info(drv)
+            res = WindowsSystemOptimizer.clean_oldest_shadow_copy(drive=drv)
+            if res.get("status") == "success":
+                disk_after = res.get("new_disk_info") or get_disk_info(drv)
+                delta = max(0, int((disk_after.get("free_bytes", 0) or 0) - (disk_before.get("free_bytes", 0) or 0)))
+                if delta > 0:
+                    history_manager.record_event(
+                        action="clean_shadow_copy",
+                        freed_bytes=delta,
+                        deleted_count=1,
+                        delete_mode="permanent",
+                        drive=drv,
+                        detail=f"Hapus 1 Shadow Copy terlama di {drv}",
+                        free_before_gb=disk_before.get("free_gb", 0.0),
+                        free_after_gb=disk_after.get("free_gb", 0.0),
+                    )
+            self.send_json(res)
+            return
+
+        # API: System Tools - Compact WSL2 / Docker VHDX
+        if path == "/api/system-tools/vhdx/compact":
+            vhdx_path = str(payload.get("path", "") or "").strip()
+            drv = f"{vhdx_path[0].upper()}:" if len(vhdx_path) >= 2 and vhdx_path[1] == ":" else "C:"
+            disk_before = get_disk_info(drv)
+            res = WindowsSystemOptimizer.compact_vhdx(vhdx_path)
+            if res.get("status") == "success" and res.get("freed_bytes", 0) > 0:
+                disk_after = res.get("new_disk_info") or get_disk_info(drv)
+                history_manager.record_event(
+                    action="compact_vhdx",
+                    freed_bytes=res.get("freed_bytes", 0),
+                    deleted_count=1,
+                    delete_mode="permanent",
+                    drive=drv,
+                    detail=f"Kompresi disk virtual {os.path.basename(vhdx_path)}",
+                    free_before_gb=disk_before.get("free_gb", 0.0),
+                    free_after_gb=disk_after.get("free_gb", 0.0),
+                )
+            self.send_json(res)
             return
 
         # API: System Tools - Elevate to Admin (hands off port cleanly to elevated instance)

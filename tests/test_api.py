@@ -164,6 +164,29 @@ class TestHTTPAPI(unittest.TestCase):
         self.assertFalse(json.loads(body)["enabled"])
         m_tog.assert_called_once_with("Steam", "Run", False)
 
+    def test_shadow_copy_and_vhdx_api_endpoints(self):
+        with patch("app.WindowsSystemOptimizer.scan_shadow_copies", return_value={"status": "success", "shadows_count": 2, "storages": []}):
+            code, body = _invoke_handler("GET", "/api/system-tools/shadow-copies")
+        self.assertEqual(code, 200)
+        self.assertEqual(json.loads(body)["shadows_count"], 2)
+
+        with patch("app.WindowsSystemOptimizer.clean_oldest_shadow_copy", return_value={"status": "success", "drive": "C:"}) as m_shd:
+            code, _ = _invoke_handler("POST", "/api/system-tools/shadow-copies/clean", {"drive": "C:"})
+        self.assertEqual(code, 200)
+        m_shd.assert_called_once_with(drive="C:")
+
+        with patch("app.WindowsSystemOptimizer.scan_vhdx_stores", return_value={"status": "success", "total_items": 1, "items": []}):
+            code, body = _invoke_handler("GET", "/api/system-tools/vhdx")
+        self.assertEqual(code, 200)
+        self.assertEqual(json.loads(body)["total_items"], 1)
+
+        with patch("app.WindowsSystemOptimizer.compact_vhdx", return_value={"status": "success", "freed_bytes": 1024}) as m_cmp, \
+             patch("app.history_manager.record_event") as m_hist:
+            code, _ = _invoke_handler("POST", "/api/system-tools/vhdx/compact", {"path": r"C:\Users\u\AppData\Local\Docker\ext4.vhdx"})
+        self.assertEqual(code, 200)
+        m_cmp.assert_called_once_with(r"C:\Users\u\AppData\Local\Docker\ext4.vhdx")
+        m_hist.assert_called_once()
+
     def test_history_export_csv_and_json_endpoints(self):
         import os
         import tempfile
