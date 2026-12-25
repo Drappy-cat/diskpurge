@@ -6,6 +6,29 @@ from core.duplicates import DuplicateScanner
 
 
 class TestDuplicateScanner(unittest.TestCase):
+    def test_include_hidden_controls_dotdir_duplicates(self):
+        import os
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            vis_dir = os.path.join(tmpdir, "docs")
+            hid_dir = os.path.join(tmpdir, ".hidden_cache")
+            os.makedirs(vis_dir, exist_ok=True)
+            os.makedirs(hid_dir, exist_ok=True)
+            payload = (b"DUPLICATE_BLOCK_" * 128)
+            with open(os.path.join(vis_dir, "orig.bin"), "wb") as f:
+                f.write(payload)
+            with open(os.path.join(hid_dir, "copy.bin"), "wb") as f:
+                f.write(payload)
+
+            scanner = DuplicateScanner(user_profile=tmpdir)
+            res_inc = scanner.scan_duplicates(min_size_mb=0.0005, folders=[("Test", tmpdir)], include_hidden=True)
+            self.assertEqual(len(res_inc["groups"]), 1)
+            self.assertTrue(any(it.get("is_hidden") for it in res_inc["groups"][0]["files"]))
+
+            res_exc = scanner.scan_duplicates(min_size_mb=0.0005, folders=[("Test", tmpdir)], include_hidden=False)
+            self.assertEqual(res_exc["groups"], [])
+
     def test_detects_exact_duplicates_and_ignores_middle_byte_difference(self):
         with tempfile.TemporaryDirectory() as tmpdir:
             dl_dir = os.path.join(tmpdir, "Downloads")

@@ -218,12 +218,113 @@ class TestJunkScannerSafetyAndCleaning(unittest.TestCase):
 
         with patch.object(self.scanner, "get_scan_targets", return_value={
             "demo": {"name": "Demo Target", "category": "temp", "safety": "very_safe", "paths": []}
-        }):
+        }), patch.object(self.scanner, "scan_hidden_multi_drive_junk", return_value={}), \
+             patch("core.cleaner.get_available_drives", return_value=[{"drive": "C:", "root": "C:\\", "total_gb": 100.0, "free_gb": 50.0}]), \
+             patch("core.cleaner.get_recycle_bin_info", return_value={"items": 0, "size_bytes": 0, "size_formatted": "0 B"}):
             res = self.scanner.scan_all(include_large_files=False, progress_callback=_cb)
         self.assertEqual(res["status"], "success")
-        self.assertGreaterEqual(len(events), 2)
-        self.assertEqual(events[-1][0], 1)
-        self.assertEqual(events[-1][1], 1)
+        self.assertGreaterEqual(len(events), 3)
+        self.assertEqual(events[-1][0], 3)
+        self.assertEqual(events[-1][1], 3)
+
+    def test_hidden_entry_and_admin_required_path_detection(self):
+        import os
+        import stat
+        from core.cleaner import is_hidden_entry, is_admin_required_path
+
+        self.assertTrue(is_hidden_entry(".cache"))
+        self.assertTrue(is_hidden_entry("$WINDOWS.~BT"))
+        self.assertFalse(is_hidden_entry("readme.txt"))
+        fake_st = os.stat_result((0, 0, 0, 0, 0, 0, 0, 0, 0, 0))
+        with patch.object(os, "stat_result", return_value=fake_st):
+            class _FakeStat:
+                st_file_attributes = getattr(stat, "FILE_ATTRIBUTE_HIDDEN", 0x2)
+            self.assertTrue(is_hidden_entry("normal.txt", _FakeStat()))
+
+        self.assertTrue(is_admin_required_path(r"C:\Windows\Logs\CBS\cbs.log"))
+        self.assertTrue(is_admin_required_path(r"D:\$WINDOWS.~BT"))
+        self.assertFalse(is_admin_required_path(r"D:\Temp\foo.tmp"))
+
+    def test_scan_hidden_multi_drive_junk_detects_leftovers_and_caches(self):
+        import os
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            found_dir = os.path.join(tmpdir, "FOUND.000")
+            os.makedirs(found_dir, exist_ok=True)
+            with open(os.path.join(found_dir, "FILE0000.CHK"), "wb") as f:
+                f.write(b"x" * 2048)
+
+            cache_dir = os.path.join(tmpdir, "__pycache__")
+            os.makedirs(cache_dir, exist_ok=True)
+            with open(os.path.join(cache_dir, "mod.pyc"), "wb") as f:
+                f.write(b"y" * 1024)
+
+            with open(os.path.join(tmpdir, "Thumbs.db"), "wb") as f:
+                f.write(b"z" * 512)
+
+            res = self.scanner.scan_hidden_multi_drive_junk(
+                drives=[{"drive": "D:", "root": tmpdir}],
+                include_hidden=True,
+            )
+
+        self.assertIn("hidden_drive_leftovers", res)
+        self.assertIn("hidden_multi_drive_junk", res)
+        self.assertTrue(res["hidden_drive_leftovers"]["is_hidden"])
+        self.assertEqual(res["hidden_drive_leftovers"]["drive"], "D:")
+        self.assertGreaterEqual(res["hidden_drive_leftovers"]["total_bytes"], 2048)
+        self.assertEqual(res["hidden_multi_drive_junk"]["drive"], "D:")
+        self.assertGreaterEqual(res["hidden_multi_drive_junk"]["total_bytes"], 1536)
+
+    def test_windows_optimizer_winsxs_guard_and_duplicate_drivers(self):
+        from core.cleaner import WindowsSystemOptimizer
+
+        with patch("core.cleaner.is_admin", return_value=False):
+            winsxs = WindowsSystemOptimizer.analyze_winsxs()
+            clean_res = WindowsSystemOptimizer.clean_duplicate_drivers(["oem2.inf"])
+        self.assertEqual(winsxs["status"], "requires_admin")
+        self.assertEqual(clean_res["status"], "error")
+
+        enum_output = "\n".join([
+            "Published Name:     oem1.inf",
+            "Original Name:      display.inf",
+            "Provider Name:      Vendor",
+            "Class Name:         Display adapters",
+            "Driver Version:     10/01/2025 32.0.1",
+            "",
+            "Published Name:     oem2.inf",
+            "Original Name:      display.inf",
+            "Provider Name:      Vendor",
+            "Class Name:         Display adapters",
+            "Driver Version:     01/01/2024 31.0.1",
+            "",
+        ])
+        called_cmds = []
+
+        def _fake_run(cmd, *args, **kwargs):
+            called_cmds.append(list(cmd))
+            class _Res:
+                returncode = 0
+                stdout = enum_output if "/enum-drivers" in cmd else "Driver package deleted successfully."
+                stderr = ""
+            return _Res()
+
+        with patch.object(WindowsSystemOptimizer, "_get_bound_oem_infs", return_value={"oem1.inf"}), \
+             patch("core.cleaner.os.path.isdir", return_value=False), \
+             patch("core.cleaner.is_admin", return_value=True), \
+             patch("core.cleaner.subprocess.run", side_effect=_fake_run):
+            scan_res = WindowsSystemOptimizer.scan_duplicate_drivers()
+            del_res = WindowsSystemOptimizer.clean_duplicate_drivers(["oem2.inf"])
+
+        self.assertEqual(scan_res["status"], "success")
+        self.assertEqual(scan_res["removable_count"], 1)
+        self.assertEqual(scan_res["items"][0]["published_name"], "oem2.inf")
+        self.assertEqual(scan_res["items"][0]["active_counterparts"], ["oem1.inf"])
+        self.assertEqual(del_res["status"], "success")
+        self.assertEqual(del_res["deleted_count"], 1)
+        delete_cmds = [c for c in called_cmds if "/delete-driver" in c]
+        self.assertEqual(delete_cmds, [["pnputil", "/delete-driver", "oem2.inf"]])
+        self.assertFalse(any("/force" in c for c in delete_cmds))
 
 
 if __name__ == "__main__":

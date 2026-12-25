@@ -164,6 +164,42 @@ class TestHTTPAPI(unittest.TestCase):
         self.assertFalse(json.loads(body)["enabled"])
         m_tog.assert_called_once_with("Steam", "Run", False)
 
+    def test_multi_drive_and_system_optimizer_endpoints(self):
+        with patch("app._start_async_scan", return_value={"status": "running", "job_id": 9, "progress_pct": 1}) as m_start:
+            code, body = _invoke_handler("POST", "/api/scan/start", {
+                "include_large": False,
+                "drive": "D:",
+                "include_hidden": False,
+            })
+        self.assertEqual(code, 200)
+        self.assertEqual(json.loads(body)["job_id"], 9)
+        m_start.assert_called_once_with(inc_large=False, min_large=100, drive="D:", include_hidden=False)
+
+        with patch("app.DependencyScanner.scan_dependencies", return_value={"status": "success", "items": [], "total_bytes": 0}) as m_dep:
+            code, body = _invoke_handler("GET", "/api/scan-dependencies?drive=D:")
+        self.assertEqual(code, 200)
+        m_dep.assert_called_once_with(drive="D:")
+
+        with patch("app.WindowsSystemOptimizer.analyze_winsxs", return_value={"status": "requires_admin", "message": "Butuh admin"}):
+            code, body = _invoke_handler("GET", "/api/system-tools/winsxs-analyze")
+        self.assertEqual(code, 200)
+        self.assertEqual(json.loads(body)["status"], "requires_admin")
+
+        with patch("app.WindowsSystemOptimizer.scan_duplicate_drivers", return_value={
+            "status": "success", "removable_count": 1, "items": [{"published_name": "oem2.inf"}]
+        }):
+            code, body = _invoke_handler("GET", "/api/system-tools/drivers")
+        self.assertEqual(code, 200)
+        self.assertEqual(json.loads(body)["removable_count"], 1)
+
+        with patch("app.WindowsSystemOptimizer.clean_duplicate_drivers", return_value={
+            "status": "success", "deleted_count": 1, "skipped_count": 0, "freed_bytes": 1024
+        }) as m_clean, patch("app.history_manager.record_event") as m_hist:
+            code, body = _invoke_handler("POST", "/api/system-tools/drivers/clean", {"published_names": ["oem2.inf"]})
+        self.assertEqual(code, 200)
+        m_clean.assert_called_once_with(published_names=["oem2.inf"])
+        m_hist.assert_called_once()
+
     def test_drives_history_and_async_scan_endpoints(self):
         code, body = _invoke_handler("GET", "/api/drives")
         self.assertEqual(code, 200)
