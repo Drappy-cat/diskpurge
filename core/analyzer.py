@@ -26,8 +26,8 @@ SAFETY_TIERS = {
         "score": 98,
         "label": "Sangat Aman",
         "short_label": "Sangat Aman",
-        "badge_emoji": "🟢",
-        "summary": "File sampah murni/temporer. Windows atau aplikasi akan membuat ulang otomatis tanpa efek samping."
+        "badge_emoji": "",
+        "summary": "File sampah murni atau temporer. Windows atau aplikasi akan membuat ulang otomatis tanpa efek samping."
     },
     "safe": {
         "level": "safe",
@@ -35,8 +35,8 @@ SAFETY_TIERS = {
         "score": 82,
         "label": "Aman (Cache)",
         "short_label": "Aman",
-        "badge_emoji": "🔵",
-        "summary": "Cache aplikasi/paket developer. Data pribadi, akun, dan sistem Windows tetap 100% aman."
+        "badge_emoji": "",
+        "summary": "Cache aplikasi atau paket developer. Data pribadi, akun, dan sistem Windows tetap aman."
     },
     "caution": {
         "level": "caution",
@@ -44,7 +44,7 @@ SAFETY_TIERS = {
         "score": 55,
         "label": "Perlu Review",
         "short_label": "Review",
-        "badge_emoji": "🟡",
+        "badge_emoji": "",
         "summary": "File pengguna, installer, atau dependencies proyek. Periksa terlebih dahulu sebelum dihapus."
     },
     "risky": {
@@ -53,7 +53,7 @@ SAFETY_TIERS = {
         "score": 25,
         "label": "Risiko Tinggi",
         "short_label": "Risiko",
-        "badge_emoji": "🟠",
+        "badge_emoji": "",
         "summary": "Dokumen pribadi, database, atau aplikasi aktif penting. Menghapus dapat menghilangkan data atau mengganggu kerja."
     },
     "do_not_delete": {
@@ -62,8 +62,8 @@ SAFETY_TIERS = {
         "score": 5,
         "label": "Sistem / Jangan Hapus",
         "short_label": "Jangan Hapus",
-        "badge_emoji": "🔴",
-        "summary": "Komponen sistem operasi Windows, runtime, atau driver vital. Menghapus ini berisiko membuat Windows/aplikasi crash."
+        "badge_emoji": "",
+        "summary": "Komponen sistem operasi Windows, runtime, atau driver vital. Menghapus ini berisiko membuat Windows atau aplikasi crash."
     },
 }
 
@@ -72,25 +72,25 @@ USAGE_TIERS = {
         "level": "frequent",
         "rank": 4,
         "label": "Sering Dipakai",
-        "badge_emoji": "🔥",
+        "badge_emoji": "",
     },
     "occasional": {
         "level": "occasional",
         "rank": 3,
         "label": "Sesekali Dipakai",
-        "badge_emoji": "⚡",
+        "badge_emoji": "",
     },
     "rare": {
         "level": "rare",
         "rank": 2,
         "label": "Jarang Dipakai",
-        "badge_emoji": "💤",
+        "badge_emoji": "",
     },
     "unused": {
         "level": "unused",
         "rank": 1,
         "label": "Lama Tidak Dipakai",
-        "badge_emoji": "🕸️",
+        "badge_emoji": "",
     },
 }
 
@@ -659,12 +659,12 @@ class SafetyClassifier:
                 rec = "safe_to_clean"
                 rec_label = "Aman Dibersihkan"
             else:
-                reason = target_info.get("safety_reason") or "File sementara/log sistem murni — 100% aman dihapus tanpa risiko crash."
+                reason = target_info.get("safety_reason") or "File sementara/log sistem murni: aman dihapus tanpa risiko crash."
                 rec = "prioritize_clean"
                 rec_label = "Prioritas Hapus"
         elif safety == "safe":
             if days >= 30:
-                reason = f"Cache lama ({usage['age_label']}) yang jarang tersentuh. Sangat aman dibersihkan untuk hemat C:."
+                reason = f"Cache lama ({usage['age_label']}) yang jarang tersentuh. Sangat aman dibersihkan untuk menghemat ruang."
                 rec = "prioritize_clean"
                 rec_label = "Prioritas Hapus"
             elif is_running or days <= 3:
@@ -672,7 +672,7 @@ class SafetyClassifier:
                 rec = "safe_to_clean"
                 rec_label = "Aman (Cache Aktif)"
             else:
-                reason = target_info.get("safety_reason") or "Cache aplikasi/developer — aman dihapus, akan dibuat ulang otomatis saat dibutuhkan."
+                reason = target_info.get("safety_reason") or "Cache aplikasi/developer: aman dihapus dan akan dibuat ulang otomatis saat dibutuhkan."
                 rec = "safe_to_clean"
                 rec_label = "Aman Dibersihkan"
         elif safety == "caution":
@@ -720,7 +720,7 @@ class SafetyClassifier:
 
         if ext_l in cls.TEMP_EXTS:
             safety = "very_safe"
-            reason = f"File temporer/log ({ext_l}) berukuran besar — aman langsung dihapus."
+            reason = f"File temporer/log ({ext_l}) berukuran besar: aman langsung dihapus."
             impact = "Tidak memengaruhi sistem atau data utama."
             rec, rec_label = "prioritize_clean", "Prioritas Hapus"
         elif ext_l in cls.INSTALLER_EXTS or any(k in name_l for k in ("setup", "installer", "redist", "update")):
@@ -742,7 +742,7 @@ class SafetyClassifier:
         elif ext_l in cls.ARCHIVE_EXTS:
             if in_downloads and days >= 60:
                 safety = "caution"
-                reason = f"Arsip lama di Downloads ({usage['age_label']}). Kemungkinan sudah diekstrak — cek isinya sebelum hapus."
+                reason = f"Arsip lama di Downloads ({usage['age_label']}). Kemungkinan sudah diekstrak; cek isinya sebelum hapus."
                 impact = "File arsip terkompresi akan dihapus permanen."
                 rec, rec_label = "review_first", "Cek & Pertimbangkan"
             else:
@@ -1306,7 +1306,7 @@ class SoftwareAnalyzer:
             safety = "risky"
             safety_reason = f"Software ini sering Anda gunakan ({activity['usage_detail']})."
             delete_impact = "Menghapus akan mengganggu aktivitas harian Anda."
-            rec, rec_label = "keep", "Aktif Dipakai — Simpan"
+            rec, rec_label = "keep", "Aktif Dipakai (Simpan)"
         elif is_important:
             safety = "caution"
             safety_reason = "Aplikasi inti/produktivitas/developer penting. Pastikan benar-benar tidak dipakai lagi."

@@ -1,36 +1,56 @@
 @echo off
-title DiskPurge C: Advanced - Smart Windows Disk Optimizer
+title DiskPurge - Pembersih Cache dan Storage Windows
 chcp 65001 >nul
-cls
 
-echo ======================================================================
-echo           🚀 DISKPURGE C: ADVANCED v2.0 - WINDOWS DISK OPTIMIZER
-echo ======================================================================
-echo.
+set "NO_ELEVATE=0"
+if /I "%~1"=="--no-elevate" set "NO_ELEVATE=1"
 
 net session >nul 2>&1
-if %ERRORLEVEL% == 0 (
-    echo  [STATUS] Berjalan dengan HAK ADMINISTRATOR ^(Akses Sistem DISM Penuh^)
-) else (
-    echo  [STATUS] Berjalan dengan HAK STANDAR
-    echo  [TIPS]   Untuk pembersihan sistem DISM / Hibernation, Anda dapat
-    echo           klik tombol "Jadikan Admin" di dashboard atau klik kanan
-    echo           run.bat lalu pilih "Run as administrator".
+if %ERRORLEVEL% EQU 0 goto :RUN_ADMIN
+
+if "%NO_ELEVATE%"=="1" goto :RUN_STANDARD
+
+echo Meminta izin Administrator melalui UAC agar pembersihan sistem, DISM, DriverStore, dan cache lintas disk berjalan penuh...
+powershell -NoProfile -ExecutionPolicy Bypass -Command "Start-Process -FilePath '%~f0' -Verb RunAs" >nul 2>&1
+if %ERRORLEVEL% EQU 0 (
+    exit /b 0
 )
+
 echo.
-echo  Membuka dashboard interaktif pembersih Disk C...
-echo  Browser Anda akan terbuka secara otomatis.
+echo [PERINGATAN] Izin Administrator dibatalkan atau gagal diperoleh.
+echo Beberapa cache sistem (DISM WinSxS, Delivery Optimization, Windows Logs, DriverStore) tidak dapat dihapus tanpa hak Administrator.
+choice /C YN /N /M "Tetap jalankan dalam mode pengguna standar? [Y/N]: "
+if errorlevel 2 exit /b 1
+goto :RUN_STANDARD
+
+:RUN_ADMIN
+cls
+echo ======================================================================
+echo   DISKPURGE - PEMBERSIH CACHE & ANALISIS STORAGE WINDOWS
+echo   Status Akses: ADMINISTRATOR AKTIF (Akses Penuh Semua Disk & Sistem)
+echo ======================================================================
 echo.
-echo  Tekan Ctrl + C di jendela ini jika ingin mematikan aplikasi.
+goto :LAUNCH_APP
+
+:RUN_STANDARD
+cls
+echo ======================================================================
+echo   DISKPURGE - PEMBERSIH CACHE & ANALISIS STORAGE WINDOWS
+echo   Status Akses: PENGGUNA STANDAR (Terbatas - klik tombol Admin di UI)
 echo ======================================================================
 echo.
 
-python app.py
+:LAUNCH_APP
+cd /d "%~dp0"
+echo Membuka dashboard web lokal di browser...
+echo Tekan Ctrl + C di jendela ini untuk menghentikan aplikasi.
+echo.
+
+python app.py --no-elevate %*
 if %ERRORLEVEL% NEQ 0 (
     echo.
-    echo [ERROR] Gagal menjalankan aplikasi dengan perintah 'python'.
-    echo Mencoba perintah 'py'...
-    py app.py
+    echo [INFO] Perintah 'python' gagal, mencoba 'py'...
+    py app.py --no-elevate %*
 )
 
 pause
