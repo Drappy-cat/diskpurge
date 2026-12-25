@@ -1,92 +1,83 @@
-# 🚀 DiskPurge C: Advanced v3.6 — Smart Safety, Telemetry & Multi-Drive Storage Optimizer
+# DiskPurge v4.0: Pemindai Cache Lintas Disk & Diagnostik Storage Windows
 
-Aplikasi cerdas, mendalam, dan aman berbasis Web Dashboard lokal untuk memindai, memilah, dan membersihkan sampah, cache, file duplikat, bloat startup, software jarang dipakai, dan file-file raksasa di **Windows Multi-Drive (`C:`, `D:`, `E:`)**.
+Aplikasi Web Dashboard lokal berbasis Python standard library untuk memindai, mengelompokkan tingkat keamanan, dan membersihkan sampah, cache sistem Windows, file tersembunyi lintas partisi, paket driver duplikat lama, duplikat file (SHA-256), program startup, serta disk virtual WSL2/Docker (`ext4.vhdx` / `docker_data.vhdx`) secara aman.
 
-Dilengkapi **5-Tier Safety Classifier**, **Windows Usage Telemetry Engine** (termasuk **BAM**), **Recycle Bin Safe Delete (`SHFileOperationW`)**, **Smart Duplicate Finder**, **Startup Analyzer**, **Drill-Down Multi-Drive Inspector**, dan **Cleaning History Log**.
-
----
-
-## ✨ Fitur Lengkap (v3.0 – v3.6)
-
-### 1. 🛡️ Pemilahan Keamanan Multi-Tier (5-Tier Safety Classifier) & Anti-Crash
-Setiap kategori sampah, file besar, folder sistem, startup task, maupun software terpasang otomatis diklasifikasikan dan dijelaskan dampaknya:
-- 🟢 **Sangat Aman (Nol Risiko)**: Sampah temporer murni (`%TEMP%`, `Windows\Temp`, `DirectX/GPU Shader Cache`, `thumbcache_*.db`, `Crash Dumps`, `Windows Update Download`, `Logs CBS/DISM`).
-- 🔵 **Aman (Cache / Dormant)**: Cache multi-profil browser (`Chrome`, `Edge`, `Brave`), `NVIDIA App/Installer/OTA Artifacts`, developer cache (`npm`, `pip`, `.gradle`, `VS Code`, `Antigravity`, `Go`, `Playwright`, `Rust Cargo`, `JetBrains`, `Android`), serta software non-sistem yang tidak pernah dipakai.
-- 🟡 **Perlu Review**: Recycle Bin, proyek yang baru saja diedit, arsip ZIP, video lama, dan software produktivitas yang sesekali dipakai.
-- 🟠 **Risiko Tinggi**: Dokumen pribadi (`.pdf`, `.docx`, `.xlsx`, `.psd`, source code, database), file baru dipakai, dan software yang sering Anda gunakan sehari-hari.
-- 🔴 **Sistem / Jangan Hapus**: Folder inti (`System32`, `WinSxS`, `Installer`, `Assembly`, `Program Files`), root drive apa pun (`C:\`, `D:\`), layanan keamanan/driver startup, serta runtime/UWP vital (Visual C++ Redistributable, .NET Runtime, Windows Store, Winget, Driver GPU/Audio). Dilindungi secara absolut agar Windows tidak crash.
-
-### 2. ♻️ Safe Delete via Recycle Bin (`SHFileOperationW`) + Simulasi Dry Run *(v3.2)*
-- Modal konfirmasi mendukung pemilihan **♻️ Pindah ke Recycle Bin (Bisa Di-restore)** vs **⚡ Hapus Permanen (Bebaskan Disk Seketika)**.
-- Secara otomatis merekomendasikan mode **Recycle Bin** jika pilihan Anda mengandung item `Perlu Review` / `Risiko Tinggi`.
-
-### 3. 🪞 Detektor File Duplikat Presisi Tinggi *(v3.3)*
-- Algoritma **SHA-256 3-Tahap** (*Size Grouping → 64 KB Head+Tail Partial Hash → Full Streaming SHA-256*) di folder pengguna (`Downloads`, `Documents`, `Desktop`, `Pictures`, `Videos`).
-- Secara otomatis memberi peringkat berkas asli (*"Pertahankan Asli"*) vs salinan ganda (`(1)`, `copy`) dan tombol 1-klik **Pilih Salinan Duplikat**.
-
-### 4. 🌳 Interactive Drill-Down Multi-Drive Storage Analyzer *(v3.4 + v3.6)*
-- Mendukung monitoring dan analisis folder untuk semua drive lokal (`C:`, `D:`, `E:`, dll.) melalui selector drive.
-- Klik folder atau grafik batang mana saja untuk menelusuri isi sub-folder terdalam dengan **breadcrumbs navigasi**, tombol naik tingkat, label keamanan (termasuk deteksi `.vhdx` Docker/WSL2), dan ringkasan sub-folder boros langsung di akordion kategori.
-
-### 5. 📊 Microsoft Store (UWP), BAM Telemetry & 🚀 Startup Bloat Analyzer *(v3.5)*
-- **Windows Usage Telemetry**: Menggabungkan **Tasklist proses aktif**, **UserAssist**, **FeatureUsage AppSwitched / AppLaunch**, **Background Activity Moderator (BAM)**, dan **umur file**.
-- **Win32 + Microsoft Store (UWP)**: Memindai aplikasi Registry maupun paket Appx/Store (`AppxManifest.xml`) serta memisahkan filter sumber `Win32` vs `Store UWP`.
-- **Startup & Bloat Analyzer**: Membaca `HKCU`/`HKLM` `Run`, `RunOnce`, `Run32`, folder Startup, dan flag `StartupApproved` dengan tombol toggle aman non-destruktif untuk entri `HKCU` (sama persis dengan Task Manager Windows).
-
-### 6. 📜 Riwayat Pembersihan Persisten & Progress Scan Real-Time *(v3.6)*
-- **Real-Time Progress Tracking**: Pemindaian berjalan di thread latar (`POST /api/scan/start` + polling `GET /api/scan/status`) dengan progress bar persentase, kategori aktif, dan jumlah sampah terkumpul secara langsung.
-- **Tab Riwayat**: Menyimpan catatan pembersihan nyata di `data/cleaning_history.json` lengkap dengan total ruang yang berhasil diselamatkan sepanjang masa.
-
-### 7. 📶 Multi-Level Sorting, 🐘 File Raksasa, 📦 Dependencies & 🛡️ Alat Sistem Windows
-- Sorting multi-kriteria, preset **Centang Pintar**, tombol **`Hapus >30hr`**, analisis **File Raksasa**, **Project Dependencies** (`node_modules`/`.venv`), serta **DISM WinSxS Cleanup** dan optimizer **`hiberfil.sys`**.
+Dilengkapi **elevasi Administrator otomatis (UAC)**, **5-Tier Safety Classifier**, **Windows Usage Telemetry Engine** (UserAssist, FeatureUsage, BAM, dan proses aktif), **Whitelist Pengecualian Path**, serta **pemindaian ulang otomatis setiap selesai penghapusan**.
 
 ---
 
-## 🔒 Jaminan Keamanan & Pencegahan Crash (Anti-Crash Guarantee)
+## Kemampuan Utama (v4.0)
 
-1. **Proteksi Mutlak Direktori Sistem**: `C:\Windows\System32`, `C:\Windows\SysWOW64`, `C:\Windows\WinSxS`, `C:\Program Files`, `C:\Boot`, `System Volume Information`, serta root folder pengguna (`C:\Users\<User>`, `AppData\Local`, `AppData\Roaming`) diblokir secara keras dari penghapusan.
-2. **Penghormatan Filter Khusus**: Kategori sensitif seperti `Windows\Explorer` hanya membersihkan `thumbcache_*.db` dan `iconcache_*.db`.
-3. **Graceful File Lock Handling**: File yang sedang dipakai oleh Windows atau software aktif otomatis dilewati (*skipped*) tanpa crash.
-4. **Simulasi Pembersihan (Dry Run) & Peringatan Konfirmasi**: Modal konfirmasi menampilkan peringatan bila pilihan Anda mengandung item `Perlu Review` atau `Risiko Tinggi`.
+### 1. Pemindaian Lintas Semua Disk & Item Tersembunyi
+- **Cakupan Multi-Drive (`C:`, `D:`, `E:`, ...)**: Memindai seluruh partisi lokal tetap, termasuk folder tersembunyi (`$WINDOWS.~BT`, `Config.Msi`, `ESD`, `FOUND.000`, `Thumbs.db`, `.cache`, `__pycache__`, `*.tmp`, `*.dmp`, serta `SteamLibrary` shader/downloading) dan Recycle Bin di setiap drive.
+- **Target Cache Lengkap**: Mencakup file sementara Windows (`%TEMP%`, `Windows\Temp`, `DirectX/GPU Shader Cache`, `thumbcache_*.db`, Windows Update `SoftwareDistribution\Download`, Delivery Optimization, log CBS/DISM/USOShared, `LiveKernelReports`), browser multi-profil (Chrome, Edge, Brave, Firefox, Opera), aplikasi (Spotify, Discord, Telegram, WhatsApp, Canva, Figma, Zoom, TikTok LIVE Studio, Teams, Slack, Notion, Obsidian, CapCut, Adobe Media Cache), dan cache developer (`npm`, `pip`, `uv`, Gradle, VS Code, Antigravity, Go, Playwright, Rust Cargo, NuGet, Yarn, pnpm, JetBrains, Android SDK, WinGet, Scoop, Chocolatey, Bun, Composer, serta review manual HuggingFace/PyTorch/Triton/Whisper).
+- **Pemindaian Ulang Otomatis Pasca-Penghapusan**: Setiap aksi penghapusan nyata (file terpilih, kategori, satu item, pengosongan Recycle Bin, DriverStore, DISM, maupun kompresi VHDX) otomatis menyegarkan status kapasitas drive dan memindai ulang daftar terkait.
+
+### 2. Akses Administrator Ketat (UAC Elevation & Port Handoff)
+- **`run.bat` & `main.py` Auto-UAC**: Meminta hak Administrator saat dijalankan secara interaktif agar penghapusan cache sistem, log pembaruan Windows, folder tersembunyi, `pnputil`, DISM, dan `vssadmin` berjalan penuh tanpa penolakan izin.
+- **Elevasi Langsung dari Browser**: Tombol **Aktifkan Administrator** (`POST /api/system-tools/elevate`) membuka sesi ter-elevasi melalui UAC dan menyerahkan port server secara otomatis.
+
+### 3. Proteksi Keamanan Multi-Tier, Whitelist & Filter Umur
+- **5 Tingkat Keamanan**: `Sangat Aman`, `Aman (Cache)`, `Perlu Review Manual`, `Risiko Tinggi`, dan `Sistem / Jangan Hapus`. Direktori inti Windows (`System32`, `SysWOW64`, `WinSxS`, `Servicing`, `Installer`, `Assembly`, `Program Files`, `System Volume Information`, dan root partisi) diblokir mutlak.
+- **Whitelist Pengecualian Path (`data/whitelist.json`)**: Tandai file atau folder agar dilewati pada pemindaian dan terlindung saat pembersihan massal.
+- **Filter Umur File & Safe Delete Recycle Bin**: Dialog konfirmasi mendukung mode **Pindah ke Recycle Bin (`SHFileOperationW`)** vs **Hapus Permanen**, filter umur minimum (`> 7 hari`, `> 14 hari`, `> 30 hari`), dan simulasi **Dry Run**.
+
+### 4. Diagnostik Storage, Duplikat, Software & Alat Sistem
+- **Alokasi Disk Interaktif**: Analisis folder utama per drive beserta drill-down bertingkat dengan breadcrumb.
+- **File Besar, Duplikat SHA-256 & Dependencies**: Deteksi installer/arsip besar lintas disk, pencarian file kembar 3-tahap (Ukuran -> Partial Hash -> SHA-256), serta detektor `node_modules` / `.venv`.
+- **Software (Win32 + Store UWP) & Startup Bloat**: Klasifikasi pemakaian nyata dari telemetri Windows serta kontrol nonaktif aman via `StartupApproved` untuk item `HKCU`.
+- **Alat Pemulihan Sistem Lanjutan**:
+  - **DriverStore Duplicate Cleaner (`pnputil`)**: Mendeteksi paket driver OEM lama yang tidak terikat ke hardware aktif (`HKLM\SYSTEM\CurrentControlSet\Control\Class`) dan menghapus tanpa `/force`.
+  - **WinSxS DISM Inspector & Cleanup**: Analisis komponen update (`DISM /AnalyzeComponentStore`) dan pembersihan `/StartComponentCleanup` (opsional `/RestoreHealth`).
+  - **Volume Shadow Copy Inspector (`vssadmin`)**: Memantau kuota `System Volume Information` dan opsi aman menghapus hanya 1 snapshot terlama (`/oldest`).
+  - **WSL2 & Docker VHDX Compact (`diskpart`)**: Mendeteksi `ext4.vhdx` / `docker_data.vhdx` yang membengkak lalu memadatkan blok kosong.
+  - **Hibernation & `cleanmgr`**: Pengaturan `hiberfil.sys` dan peluncur Windows Disk Cleanup.
+- **Export Laporan (CSV & JSON) & Riwayat Persisten**: Ekspor hasil pemindaian maupun log riwayat (`data/cleaning_history.json`) ke CSV/JSON.
 
 ---
 
-## 💻 Cara Menjalankan
+## Cara Menjalankan
 
-1. **Klik dua kali** [`run.bat`](file:///e:/Codingan%20BARU/Scanning%20cache%20dan%20trash/run.bat) *(atau klik kanan -> **Run as administrator** untuk akses DISM WinSxS & Hibernation)*.
-2. Atau jalankan via terminal:
+1. Jalankan [run.bat](run.bat) (otomatis meminta izin Administrator UAC; gunakan `--no-elevate` bila ingin berjalan sebagai user standar).
+2. Atau jalankan lewat terminal:
    ```bash
    python app.py
    ```
-3. Browser akan otomatis terbuka di `http://127.0.0.1:5231`.
+   Opsi tambahan:
+   - `python app.py --no-elevate` : menjalankan server tanpa memicu prompt UAC.
+   - `python app.py --no-browser 5231` : menjalankan server di port tertentu tanpa membuka browser otomatis.
 
 ---
 
-## 🧪 Pengujian Otomatis
-Jalankan seluruh *unit & API regression tests* berbasis `unittest` (100% Python stdlib):
+## Pengujian Otomatis
+
+Jalankan seluruh unit test dan API test (100% Python stdlib `unittest`):
+
 ```bash
 python -m unittest discover -s tests -v
 ```
 
 ---
 
-## 📁 Struktur Proyek
+## Struktur Proyek
+
 ```text
 Scanning cache dan trash/
-├── app.py              # Server HTTP lokal, routing REST API, ScanJobManager & Multi-Threading
-├── main.py             # Entry point runner
-├── bench_scan.py       # Benchmark & verifikasi scanner + telemetry
-├── run.bat             # 1-Click Windows Launcher dengan deteksi hak Admin
+├── app.py              # HTTP server lokal, REST API router, & ScanJobManager multi-thread
+├── main.py             # Entry point dengan deteksi elevasi Administrator
+├── bench_scan.py       # Script benchmark pemindaian & telemetri
+├── run.bat             # Launcher Windows dengan auto-UAC
 ├── core/
 │   ├── __init__.py
-│   ├── analyzer.py     # Telemetri Windows (UserAssist/FeatureUsage/BAM), 5-Tier Safety, Win32+UWP & StartupAnalyzer
-│   ├── cleaner.py      # Engine scanner paralel, Recycle Bin SHFileOperationW, Multi-Drive & Drill-Down Storage
-│   ├── duplicates.py   # Detektor file duplikat 3-tahap (Size -> Partial Hash -> Streaming SHA-256)
+│   ├── analyzer.py     # Telemetri Windows (UserAssist/FeatureUsage/BAM), 5-Tier Safety, Software & Startup
+│   ├── cleaner.py      # Scanner paralel lintas disk, Recycle Bin, DriverStore, DISM, vssadmin, VHDX, StorageAnalyzer
+│   ├── duplicates.py   # Detektor file duplikat 3-tahap SHA-256 lintas disk & item tersembunyi
+│   ├── exclusions.py   # Manager whitelist pengecualian path persisten (data/whitelist.json)
 │   └── history.py      # Logger riwayat pembersihan persisten (data/cleaning_history.json)
 ├── static/
-│   ├── index.html      # Dashboard Web UI modern multi-tab + sub-view Startup & History
-│   ├── style.css       # Styling Dark Mode, Glassmorphism, Progress Bar, Badge Keamanan & Pemakaian
-│   └── app.js          # Logika frontend (async polling, multi-drive, drill-down, filtering, sorting, actions)
-├── tests/              # Suite pengujian unit & HTTP API otomatis (unittest)
-└── README.md           # Dokumentasi lengkap
+│   ├── index.html      # Antarmuka desktop sidebar + responsive mobile drawer, modal, & tab diagnostik
+│   ├── style.css       # Tema Gelap/Terang (WCAG AA), multi-drive strip, tabel bersih, sticky bar
+│   └── app.js          # Logika frontend, auto-rescan pasca-penghapusan, whitelist, export CSV/JSON
+├── tests/              # Suite pengujian unit & HTTP API (unittest)
+└── README.md           # Dokumentasi proyek
 ```
