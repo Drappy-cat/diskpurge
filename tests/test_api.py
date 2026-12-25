@@ -164,6 +164,37 @@ class TestHTTPAPI(unittest.TestCase):
         self.assertFalse(json.loads(body)["enabled"])
         m_tog.assert_called_once_with("Steam", "Run", False)
 
+    def test_whitelist_endpoints_and_delete_min_age_forwarding(self):
+        import os
+        import tempfile
+        from core.exclusions import WhitelistManager
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            tmp_wl = WhitelistManager(whitelist_file=os.path.join(tmpdir, "wl.json"))
+            with patch("app.whitelist_manager", tmp_wl):
+                code, body = _invoke_handler("POST", "/api/whitelist", {"path": r"D:\Keep\Shader", "reason": "Game"})
+                self.assertEqual(code, 200)
+                self.assertEqual(json.loads(body)["total"], 1)
+
+                code, body = _invoke_handler("GET", "/api/whitelist")
+                self.assertEqual(code, 200)
+                self.assertEqual(json.loads(body)["total"], 1)
+
+                code, body = _invoke_handler("POST", "/api/whitelist/remove", {"path": r"D:\Keep\Shader"})
+                self.assertEqual(code, 200)
+                self.assertEqual(json.loads(body)["total"], 0)
+
+        with patch("app.history_manager") as _, patch.object(
+            app.scanner, "delete_items", return_value={"status": "success", "deleted_count": 0, "skipped_count": 1, "freed_bytes": 0}
+        ) as m_del:
+            code, _ = _invoke_handler("POST", "/api/delete-items", {
+                "paths": [r"C:\Temp\recent.tmp"],
+                "dry_run": False,
+                "min_age_days": 14,
+            })
+        self.assertEqual(code, 200)
+        m_del.assert_called_once_with([r"C:\Temp\recent.tmp"], dry_run=False, move_to_recycle=False, min_age_days=14)
+
     def test_multi_drive_and_system_optimizer_endpoints(self):
         with patch("app._start_async_scan", return_value={"status": "running", "job_id": 9, "progress_pct": 1}) as m_start:
             code, body = _invoke_handler("POST", "/api/scan/start", {

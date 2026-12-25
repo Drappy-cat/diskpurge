@@ -57,8 +57,12 @@ const state = {
     // Storage Analyzer
     storageData: null,
 
-    // System Tools & History
+    // System Tools, History & Whitelist
     systemSubTab: 'tools',
+    historyData: null,
+    historyLoaded: false,
+    whitelistEntries: [],
+    whitelistLoaded: false,
     driverDuplicates: [],
     driverSelectedPublished: new Set(),
     historyData: null,
@@ -306,6 +310,9 @@ function initEventListeners() {
     document.getElementById('btn-launch-cleanmgr').addEventListener('click', () => launchCleanmgr());
     document.getElementById('btn-refresh-history').addEventListener('click', () => fetchCleaningHistory(true));
     document.getElementById('btn-clear-history').addEventListener('click', () => clearCleaningHistory());
+    document.getElementById('btn-wl-add').addEventListener('click', () => addManualWhitelist());
+    document.getElementById('btn-wl-refresh').addEventListener('click', () => fetchWhitelist(true));
+    document.getElementById('btn-wl-clear').addEventListener('click', () => clearWhitelistAll());
 }
 
 function toggleMobileSidebar(open, returnFocus = false) {
@@ -348,7 +355,9 @@ function switchView(viewName) {
         fetchSoftwareAnalysis();
     } else if (viewName === 'system_tools') {
         fetchSystemToolsStatus();
+        if (!state.whitelistLoaded) fetchWhitelist(false);
         if (state.systemSubTab === 'history' && !state.historyLoaded) fetchCleaningHistory();
+        else if (state.systemSubTab === 'whitelist') fetchWhitelist(false);
     }
 }
 
@@ -370,10 +379,13 @@ window.switchSystemSubTab = function(tabName) {
     state.systemSubTab = tabName;
     document.getElementById('btn-sys-subtab-tools').classList.toggle('active', tabName === 'tools');
     document.getElementById('btn-sys-subtab-history').classList.toggle('active', tabName === 'history');
+    document.getElementById('btn-sys-subtab-whitelist').classList.toggle('active', tabName === 'whitelist');
     document.getElementById('sys-subview-tools').classList.toggle('hidden', tabName !== 'tools');
     document.getElementById('sys-subview-history').classList.toggle('hidden', tabName !== 'history');
+    document.getElementById('sys-subview-whitelist').classList.toggle('hidden', tabName !== 'whitelist');
 
     if (tabName === 'history') fetchCleaningHistory();
+    else if (tabName === 'whitelist') fetchWhitelist();
 };
 
 window.quickFilterSafety = function(level) {
@@ -1132,6 +1144,11 @@ function renderCategories() {
                                                     <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"></path>
                                                 </svg>
                                             </button>
+                                            <button type="button" class="action-icon-btn" data-path="${encodeURIComponent(item.path)}" onclick="addToWhitelistEncoded(this, 'junk')" aria-label="Kecualikan ${escapeHtml(item.name)} dari penghapusan" title="Abaikan (Whitelist)">
+                                                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" class="action-svg" aria-hidden="true">
+                                                    <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path>
+                                                </svg>
+                                            </button>
                                             <button type="button" class="action-icon-btn delete-icon" data-path="${encodeURIComponent(item.path)}" onclick="deleteSingleFileEncoded(this, 'junk')" aria-label="Hapus ${escapeHtml(item.name)}">
                                                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" class="action-svg" aria-hidden="true">
                                                     <polyline points="3 6 5 6 21 6"></polyline>
@@ -1412,6 +1429,11 @@ function renderLargeFilesTable() {
                                 <button type="button" class="action-icon-btn" data-path="${encodeURIComponent(lf.path)}" onclick="openInExplorerEncoded(this)" aria-label="Buka ${escapeHtml(lf.name)} di Explorer">
                                     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" class="action-svg" aria-hidden="true">
                                         <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"></path>
+                                    </svg>
+                                </button>
+                                <button type="button" class="action-icon-btn" data-path="${encodeURIComponent(lf.path)}" onclick="addToWhitelistEncoded(this, 'large')" aria-label="Kecualikan ${escapeHtml(lf.name)} dari penghapusan" title="Abaikan (Whitelist)">
+                                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" class="action-svg" aria-hidden="true">
+                                        <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path>
                                     </svg>
                                 </button>
                                 <button type="button" class="action-icon-btn delete-icon" data-path="${encodeURIComponent(lf.path)}" onclick="deleteSingleFileEncoded(this, 'large')" aria-label="Hapus ${escapeHtml(lf.name)}">
@@ -2328,6 +2350,149 @@ async function clearCleaningHistory() {
     }
 }
 
+async function fetchWhitelist(forceMsg = false) {
+    const wrap = document.getElementById('whitelist-table-wrap');
+    if (wrap) wrap.innerHTML = '<div class="loading-placeholder">Memuat daftar pengecualian...</div>';
+
+    try {
+        const res = await fetch('/api/whitelist');
+        const data = await res.json();
+        const entries = data.entries || [];
+        state.whitelistEntries = entries;
+        state.whitelistLoaded = true;
+
+        const badge = document.getElementById('wl-count-badge');
+        const subBadge = document.getElementById('wl-subtab-count');
+        if (badge) badge.textContent = `${entries.length} Path`;
+        if (subBadge) subBadge.textContent = entries.length;
+
+        if (!wrap) return;
+        if (entries.length === 0) {
+            wrap.innerHTML = '<div class="loading-placeholder">Belum ada file atau folder yang ditambahkan ke daftar pengecualian.</div>';
+            return;
+        }
+
+        wrap.innerHTML = `
+            <table class="items-table">
+                <thead>
+                    <tr>
+                        <th>Path Dilindungi</th>
+                        <th>Catatan</th>
+                        <th style="width: 155px;">Ditambahkan</th>
+                        <th style="width: 100px; text-align: right;">Aksi</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    ${entries.map(e => `
+                        <tr>
+                            <td class="file-meta-path">${escapeHtml(e.path)}</td>
+                            <td class="reason-subtext">${escapeHtml(e.reason || '-')}</td>
+                            <td class="reason-subtext">${escapeHtml(e.added_date || '-')}</td>
+                            <td style="text-align: right;">
+                                <button type="button" class="btn btn-outline-danger btn-xs" data-path="${encodeURIComponent(e.path)}" onclick="removeWhitelistEncoded(this)">
+                                    Cabut
+                                </button>
+                            </td>
+                        </tr>
+                    `).join('')}
+                </tbody>
+            </table>
+        `;
+        if (forceMsg) showToast(`Daftar pengecualian diperbarui (${entries.length} path).`, 'info');
+    } catch (err) {
+        if (wrap) wrap.innerHTML = `<div class="loading-placeholder">Gagal memuat whitelist: ${escapeHtml(err.message)}</div>`;
+    }
+}
+
+async function addManualWhitelist() {
+    const pathEl = document.getElementById('wl-path-input');
+    const reasonEl = document.getElementById('wl-reason-input');
+    const targetPath = (pathEl.value || '').trim();
+    const reason = (reasonEl.value || '').trim();
+    if (!targetPath) {
+        showToast('Masukkan path file atau folder yang akan dilindungi.', 'error');
+        pathEl.focus();
+        return;
+    }
+    try {
+        const res = await fetch('/api/whitelist', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ path: targetPath, reason: reason || 'Ditambahkan manual' }),
+        });
+        const data = await res.json();
+        if (data.status === 'success') {
+            pathEl.value = '';
+            reasonEl.value = '';
+            showToast(data.message, 'success');
+            await fetchWhitelist(false);
+        } else {
+            showToast(data.message || 'Gagal menambah pengecualian.', 'error');
+        }
+    } catch (err) {
+        showToast(`Error: ${err.message}`, 'error');
+    }
+}
+
+window.addToWhitelistEncoded = async function(btn, source = 'junk') {
+    const p = decodeURIComponent(btn.getAttribute('data-path'));
+    try {
+        const res = await fetch('/api/whitelist', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ path: p, reason: `Dikecualikan dari ${source}` }),
+        });
+        const data = await res.json();
+        if (data.status === 'success') {
+            state.selectedPaths.delete(p);
+            state.largeSelectedPaths.delete(p);
+            updateSelectedCounter();
+            updateLargeSelectedCounter();
+            showToast(data.message, 'success');
+            state.whitelistLoaded = false;
+            await fetchWhitelist(false);
+            if (source === 'large') await fetchLargeFiles();
+            else await runScan({ autoSwitch: false, silentToast: true });
+        } else {
+            showToast(data.message || 'Gagal menandai whitelist.', 'error');
+        }
+    } catch (err) {
+        showToast(`Error whitelist: ${err.message}`, 'error');
+    }
+};
+
+window.removeWhitelistEncoded = async function(btn) {
+    const p = decodeURIComponent(btn.getAttribute('data-path'));
+    try {
+        const res = await fetch('/api/whitelist/remove', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ path: p }),
+        });
+        const data = await res.json();
+        if (data.status === 'success') {
+            showToast('Path dicabut dari pengecualian.', 'info');
+            await fetchWhitelist(false);
+        }
+    } catch (err) {
+        showToast(`Error: ${err.message}`, 'error');
+    }
+};
+
+async function clearWhitelistAll() {
+    if (!confirm('Kosongkan seluruh daftar pengecualian?')) return;
+    try {
+        const res = await fetch('/api/whitelist/clear', { method: 'POST' });
+        const data = await res.json();
+        if (data.status === 'success') {
+            showToast('Daftar pengecualian dikosongkan.', 'info');
+            await fetchWhitelist(false);
+        }
+    } catch (err) {
+        showToast(`Error: ${err.message}`, 'error');
+    }
+}
+
 // =========================================================================
 // Confirmation Modal & Safe Execution
 // =========================================================================
@@ -2399,6 +2564,13 @@ function openConfirmModal(source = 'junk', singleItem = null) {
         ? `Apakah Anda yakin ingin membersihkan "${singleItem.name}"?`
         : `Apakah Anda yakin ingin membersihkan ${itemCount.toLocaleString()} item terpilih?`;
     document.getElementById('modal-dry-run-chk').checked = false;
+
+    const ageWrap = document.getElementById('modal-age-filter-wrap');
+    const ageSel = document.getElementById('modal-min-age-select');
+    if (ageWrap && ageSel) {
+        ageSel.value = '0';
+        ageWrap.classList.toggle('hidden', source === 'duplicates' || !!singleItem);
+    }
 
     const defaultMode = (counts.caution > 0 || counts.risky > 0 || source === 'duplicates') ? 'recycle' : 'permanent';
     const targetRadio = document.querySelector(`input[name="modal-delete-mode"][value="${defaultMode}"]`);
@@ -2488,6 +2660,8 @@ async function executeClean() {
     const dryRun = document.getElementById('modal-dry-run-chk').checked;
     const modeRadio = document.querySelector('input[name="modal-delete-mode"]:checked');
     const moveToRecycle = modeRadio ? (modeRadio.value === 'recycle') : false;
+    const ageEl = document.getElementById('modal-min-age-select');
+    const minAgeDays = ageEl ? parseInt(ageEl.value || '0', 10) || 0 : 0;
     const source = state.pendingCleanTarget;
     const singleItem = state.pendingSingleItem;
     closeConfirmModal();
@@ -2506,7 +2680,7 @@ async function executeClean() {
         const res = await fetch('/api/delete-items', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ paths, dry_run: dryRun, move_to_recycle: moveToRecycle })
+            body: JSON.stringify({ paths, dry_run: dryRun, move_to_recycle: moveToRecycle, min_age_days: minAgeDays })
         });
         const data = await res.json();
 

@@ -822,6 +822,9 @@
                         <button type="button" id="btn-sys-subtab-history" class="subtab-btn" onclick="switchSystemSubTab('history')">
                             Riwayat Pembersihan <span id="hist-subtab-count" class="badge badge-neutral">0</span>
                         </button>
+                        <button type="button" id="btn-sys-subtab-whitelist" class="subtab-btn" onclick="switchSystemSubTab('whitelist')">
+                            Daftar Pengecualian <span id="wl-subtab-count" class="badge badge-neutral">0</span>
+                        </button>
                     </div>
 
                     <div id="sys-subview-tools">
@@ -954,6 +957,36 @@
                             </div>
                         </div>
                     </div>
+
+                    <div id="sys-subview-whitelist" class="hidden">
+                        <div class="toolbar-card">
+                            <div class="wl-form-grid">
+                                <div class="wl-field">
+                                    <label for="wl-path-input" class="control-label">Path File atau Folder</label>
+                                    <input type="text" id="wl-path-input" class="wl-input" placeholder="Contoh: C:\Users\Nama\AppData\Local\Temp\penting">
+                                </div>
+                                <div class="wl-field">
+                                    <label for="wl-reason-input" class="control-label">Catatan (Opsional)</label>
+                                    <input type="text" id="wl-reason-input" class="wl-input" placeholder="Contoh: Cache proyek aktif">
+                                </div>
+                                <div class="inline-controls wl-form-actions">
+                                    <button type="button" id="btn-wl-add" class="btn btn-primary btn-sm">Tambah Pengecualian</button>
+                                    <button type="button" id="btn-wl-refresh" class="btn btn-secondary btn-sm">Muat Ulang</button>
+                                    <button type="button" id="btn-wl-clear" class="btn btn-outline-danger btn-sm">Kosongkan</button>
+                                </div>
+                            </div>
+                        </div>
+
+                        <div class="card mt-3">
+                            <div class="card-header">
+                                <h3 class="card-title">Path Dilindungi dari Pemindaian &amp; Pembersihan</h3>
+                                <span id="wl-count-badge" class="badge badge-neutral">0 Path</span>
+                            </div>
+                            <div id="whitelist-table-wrap" class="table-scroll-wrap">
+                                <div class="loading-placeholder">Belum ada file atau folder yang dikecualikan.</div>
+                            </div>
+                        </div>
+                    </div>
                 </section>
             </main>
 
@@ -1008,6 +1041,16 @@
                             </div>
                         </label>
                     </div>
+                </div>
+
+                <div id="modal-age-filter-wrap" class="modal-age-row">
+                    <label for="modal-min-age-select" class="control-label">Filter Umur File saat Eksekusi</label>
+                    <select id="modal-min-age-select" class="custom-select">
+                        <option value="0" selected>Semua umur file terpilih</option>
+                        <option value="7">Hanya yang tidak diubah &gt; 7 hari</option>
+                        <option value="14">Hanya yang tidak diubah &gt; 14 hari</option>
+                        <option value="30">Hanya yang tidak diubah &gt; 30 hari</option>
+                    </select>
                 </div>
 
                 <div class="dry-run-checkbox-wrap">

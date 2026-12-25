@@ -19,12 +19,13 @@ BASE_DIR = Path(__file__).resolve().parent
 STATIC_DIR = BASE_DIR / "static"
 sys.path.insert(0, str(BASE_DIR))
 
+from core.duplicates import DuplicateScanner
+from core.history import HistoryManager
+from core.exclusions import WhitelistManager
 from core.cleaner import (
     JunkScanner,
     SoftwareAnalyzer,
     StartupAnalyzer,
-    DuplicateScanner,
-    HistoryManager,
     get_disk_info,
     get_disk_c_info,
     get_available_drives,
@@ -37,7 +38,8 @@ from core.cleaner import (
     DependencyScanner,
 )
 
-scanner = JunkScanner()
+whitelist_manager = WhitelistManager()
+scanner = JunkScanner(whitelist=whitelist_manager)
 history_manager = HistoryManager()
 
 _scan_lock = threading.Lock()
@@ -291,6 +293,11 @@ class CleanerHTTPHandler(BaseHTTPRequestHandler):
             self.send_json(history_manager.get_history(limit=limit), is_head=is_head)
             return
 
+        # API: Whitelist Exclusions List
+        if path == "/api/whitelist":
+            self.send_json(whitelist_manager.get_all(), is_head=is_head)
+            return
+
         # API: Interactive Drill-Down Folder Inspector
         if path == "/api/storage-analyzer/inspect":
             target_path = query.get("path", [""])[0]
@@ -430,11 +437,15 @@ class CleanerHTTPHandler(BaseHTTPRequestHandler):
             })
             return
 
-        # API: Delete Selected Items (supports permanent delete or safe Recycle Bin move + history)
+        # API: Delete Selected Items (supports permanent delete or safe Recycle Bin move + min_age_days + history)
         if path == "/api/delete-items":
             paths = payload.get("paths", [])
             dry_run = bool(payload.get("dry_run", False))
             move_to_recycle = bool(payload.get("move_to_recycle", False)) or (payload.get("delete_mode") == "recycle")
+            try:
+                min_age_days = int(payload.get("min_age_days", 0) or 0)
+            except (TypeError, ValueError):
+                min_age_days = 0
             if not paths:
                 self.send_json({"status": "error", "message": "Daftar file kosong."}, status_code=400)
                 return
@@ -443,7 +454,10 @@ class CleanerHTTPHandler(BaseHTTPRequestHandler):
             if isinstance(paths[0], str) and len(paths[0]) >= 2 and paths[0][1] == ":":
                 first_drive = f"{paths[0][0].upper()}:"
             disk_before = get_disk_info(first_drive) if not dry_run else {}
-            res = scanner.delete_items(paths, dry_run=dry_run, move_to_recycle=move_to_recycle)
+            del_kwargs = {"dry_run": dry_run, "move_to_recycle": move_to_recycle}
+            if min_age_days > 0:
+                del_kwargs["min_age_days"] = min_age_days
+            res = scanner.delete_items(paths, **del_kwargs)
             if not dry_run and res.get("status") == "success" and res.get("deleted_count", 0) > 0:
                 disk_after = res.get("new_disk_info") if first_drive == "C:" else get_disk_info(first_drive)
                 history_manager.record_event(
@@ -500,6 +514,24 @@ class CleanerHTTPHandler(BaseHTTPRequestHandler):
         # API: Clear Cleaning History Log
         if path == "/api/history/clear":
             self.send_json(history_manager.clear_history())
+            return
+
+        # API: Whitelist Exclusions Management
+        if path == "/api/whitelist":
+            target_path = str(payload.get("path", "") or "").strip()
+            reason = str(payload.get("reason", "") or "").strip()
+            res = whitelist_manager.add_path(target_path, reason=reason)
+            self.send_json(res, status_code=(200 if res.get("status") == "success" else 400))
+            return
+
+        if path == "/api/whitelist/remove":
+            target_path = str(payload.get("path", "") or "").strip()
+            res = whitelist_manager.remove_path(target_path)
+            self.send_json(res, status_code=(200 if res.get("status") == "success" else 400))
+            return
+
+        if path == "/api/whitelist/clear":
+            self.send_json(whitelist_manager.clear_all())
             return
 
         # API: Open Windows Apps & Features Settings for safe official software uninstall

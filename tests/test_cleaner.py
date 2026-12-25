@@ -326,6 +326,51 @@ class TestJunkScannerSafetyAndCleaning(unittest.TestCase):
         self.assertEqual(delete_cmds, [["pnputil", "/delete-driver", "oem2.inf"]])
         self.assertFalse(any("/force" in c for c in delete_cmds))
 
+    def test_whitelist_protects_items_and_min_age_days_in_delete_items(self):
+        import os
+        import tempfile
+        import time
+        from core.cleaner import JunkScanner
+        from core.exclusions import WhitelistManager
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            wl = WhitelistManager(whitelist_file=os.path.join(tmpdir, "wl.json"))
+            local_scanner = JunkScanner(whitelist=wl)
+
+            keep_file = os.path.join(tmpdir, "keep.tmp")
+            new_file = os.path.join(tmpdir, "new.tmp")
+            old_file = os.path.join(tmpdir, "old.tmp")
+            for p in (keep_file, new_file, old_file):
+                with open(p, "wb") as f:
+                    f.write(b"a" * 512)
+
+            old_ts = time.time() - (20 * 86400)
+            os.utime(old_file, (old_ts, old_ts))
+            wl.add_path(keep_file, reason="Test keep")
+
+            cat = local_scanner.fast_scan_category("tmp_test", {
+                "name": "Temp Test",
+                "category": "temp",
+                "safety": "very_safe",
+                "paths": [tmpdir],
+                "file_filter": lambda fn: fn.endswith(".tmp"),
+            })
+            scanned_paths = {it["path"] for it in cat["items"]}
+            self.assertNotIn(keep_file, scanned_paths)
+            self.assertIn(new_file, scanned_paths)
+            self.assertIn(old_file, scanned_paths)
+
+            del_res = local_scanner.delete_items(
+                [keep_file, new_file, old_file],
+                dry_run=False,
+                min_age_days=10,
+            )
+            self.assertEqual(del_res["deleted_count"], 1)
+            self.assertEqual(del_res["skipped_count"], 2)
+            self.assertTrue(os.path.exists(keep_file))
+            self.assertTrue(os.path.exists(new_file))
+            self.assertFalse(os.path.exists(old_file))
+
 
 if __name__ == "__main__":
     unittest.main()

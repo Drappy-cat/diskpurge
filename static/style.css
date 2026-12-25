@@ -2168,6 +2168,50 @@ button.kpi-mini-card:hover {
     border-left: 3px solid var(--accent);
 }
 
+.modal-age-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 10px;
+    margin-bottom: 10px;
+}
+
+.wl-form-grid {
+    display: flex;
+    align-items: flex-end;
+    flex-wrap: wrap;
+    gap: 10px;
+}
+
+.wl-field {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    flex: 1;
+    min-width: 210px;
+}
+
+.wl-input {
+    width: 100%;
+    min-height: 36px;
+    background: var(--bg-surface-elevated);
+    border: 1px solid var(--border-control);
+    border-radius: var(--radius-md);
+    padding: 6px 12px;
+    font-size: 13px;
+    color: var(--text-primary);
+    font-family: var(--font-mono);
+}
+
+.wl-input:focus {
+    border-color: var(--accent);
+}
+
+.wl-form-actions {
+    padding-top: 4px;
+}
+
 .modal-footer {
     display: flex;
     justify-content: flex-end;

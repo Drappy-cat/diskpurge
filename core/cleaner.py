@@ -30,6 +30,7 @@ from core.analyzer import (
 )
 from core.duplicates import DuplicateScanner
 from core.history import HistoryManager
+from core.exclusions import WhitelistManager
 
 
 # Windows Recycle Bin API helper
@@ -1251,7 +1252,7 @@ class DependencyScanner:
 
 
 class JunkScanner:
-    def __init__(self):
+    def __init__(self, whitelist: Optional[WhitelistManager] = None):
         self.user_profile = os.environ.get("USERPROFILE", "C:\\Users\\Default")
         self.local_appdata = os.environ.get("LOCALAPPDATA", os.path.join(self.user_profile, "AppData", "Local"))
         self.appdata = os.environ.get("APPDATA", os.path.join(self.user_profile, "AppData", "Roaming"))
@@ -1261,6 +1262,7 @@ class JunkScanner:
         self.telemetry = UsageTelemetryEngine()
         self.software_analyzer = SoftwareAnalyzer(telemetry=self.telemetry)
         self.startup_analyzer = StartupAnalyzer(telemetry=self.telemetry)
+        self.whitelist = whitelist or WhitelistManager()
 
     @staticmethod
     def _discover_browser_cache_paths(user_data_dir: str, include_service_worker: bool = True) -> List[str]:
@@ -1923,9 +1925,12 @@ class JunkScanner:
         max_depth = target_info.get("max_depth", 4)
         file_filter = target_info.get("file_filter", None)
         base_safety = target_info.get("safety", "safe")
+        wl_norms = self.whitelist.get_norm_set() if self.whitelist else ()
 
         def _consider_file(entry_name: str, entry_path: str, current_dir: str, sz: int, mtime: float, atime: float, bucket: str, hidden_flag: bool = False):
             nonlocal total_size, total_files, dormant_bytes, dormant_files, newest_mtime, oldest_mtime, seq
+            if WhitelistManager.is_path_in_norms(entry_path, wl_norms):
+                return
             total_size += sz
             total_files += 1
             if bucket:
@@ -1977,6 +1982,8 @@ class JunkScanner:
                                     continue
                                 _consider_file(entry.name, entry.path, current_dir, st.st_size, st.st_mtime, st.st_atime, root_label, item_hidden)
                             elif entry.is_dir(follow_symlinks=False):
+                                if WhitelistManager.is_path_in_norms(entry.path, wl_norms):
+                                    continue
                                 next_bucket = os.path.join(root_label, entry.name) if depth == 0 and len(paths) == 1 else root_label
                                 _traverse(entry.path, depth + 1, next_bucket, item_hidden)
                         except (PermissionError, FileNotFoundError, OSError):
@@ -2171,8 +2178,11 @@ class JunkScanner:
         }
 
         dormant_cutoff = now - (30 * 86400)
+        wl_norms = self.whitelist.get_norm_set() if self.whitelist else ()
 
         def _add_to_bucket(bkey: str, entry_name: str, entry_path: str, current_dir: str, drv_label: str, sz: int, mtime: float, atime: float, is_hid: bool):
+            if WhitelistManager.is_path_in_norms(entry_path, wl_norms):
+                return
             b = buckets[bkey]
             b["total_bytes"] += sz
             b["total_files"] += 1
@@ -2235,6 +2245,8 @@ class JunkScanner:
                         try:
                             low = e.name.lower()
                             if low in skip_system_dirs:
+                                continue
+                            if WhitelistManager.is_path_in_norms(e.path, wl_norms):
                                 continue
                             st = e.stat(follow_symlinks=False)
                             hid = parent_hidden or is_hidden_entry(e.name, st)
@@ -2388,10 +2400,13 @@ class JunkScanner:
         large_files = []
         total_size = 0
         total_found = 0
+        wl_norms = self.whitelist.get_norm_set() if self.whitelist else ()
 
         def _scan_folder(path: str, group_name: str, depth: int = 0, parent_hidden: bool = False):
             nonlocal total_size, total_found
             if depth > 4:
+                return
+            if WhitelistManager.is_path_in_norms(path, wl_norms):
                 return
             try:
                 with os.scandir(path) as it:
@@ -2399,6 +2414,8 @@ class JunkScanner:
                         try:
                             low = entry.name.lower()
                             if low in skip_names:
+                                continue
+                            if WhitelistManager.is_path_in_norms(entry.path, wl_norms):
                                 continue
                             st = entry.stat(follow_symlinks=False)
                             hid = parent_hidden or is_hidden_entry(entry.name, st)
@@ -2872,15 +2889,23 @@ class JunkScanner:
         except Exception as e:
             return False, False, str(e)
 
-    def delete_items(self, item_paths: List[str], dry_run: bool = False, move_to_recycle: bool = False) -> Dict[str, Any]:
+    def delete_items(
+        self,
+        item_paths: List[str],
+        dry_run: bool = False,
+        move_to_recycle: bool = False,
+        min_age_days: int = 0,
+    ) -> Dict[str, Any]:
         """
         Safely delete specific file paths or directories, or move them to Recycle Bin.
-        Supports Recycle Bin entries across all fixed drives (C:\\$Recycle.Bin, D:\\$Recycle.Bin, etc.).
+        Respects Whitelist exclusions and optional min_age_days filter.
         """
         deleted_count = 0
         freed_bytes = 0
         skipped_count = 0
         errors = []
+        wl_norms = self.whitelist.get_norm_set() if self.whitelist else ()
+        cutoff_ts = (time.time() - (min_age_days * 86400)) if min_age_days and min_age_days > 0 else None
 
         for p in item_paths:
             if isinstance(p, str) and (p.lower().endswith("\\$recycle.bin") or p in ("recycle_bin", "recycle_bin_all")):
@@ -2897,6 +2922,11 @@ class JunkScanner:
             if not p or not os.path.exists(p):
                 continue
 
+            if WhitelistManager.is_path_in_norms(p, wl_norms):
+                errors.append(f"Diabaikan (Whitelist): {os.path.basename(p)}")
+                skipped_count += 1
+                continue
+
             norm_p = os.path.normpath(p).lower()
             allowed, block_reason = self._is_path_allowed_for_deletion(norm_p)
             if not allowed:
@@ -2905,6 +2935,15 @@ class JunkScanner:
                 continue
 
             is_dir = os.path.isdir(p)
+            if cutoff_ts is not None:
+                try:
+                    st_age = os.stat(p)
+                    if st_age.st_mtime > cutoff_ts:
+                        skipped_count += 1
+                        continue
+                except OSError:
+                    pass
+
             sz = 0
             try:
                 if is_dir:
@@ -2998,6 +3037,7 @@ class JunkScanner:
         deleted_count = 0
         freed_bytes = 0
         skipped_count = 0
+        wl_norms = self.whitelist.get_norm_set() if self.whitelist else ()
 
         def _dir_size(dpath: str) -> int:
             s = 0
@@ -3020,6 +3060,9 @@ class JunkScanner:
                 with os.scandir(dpath) as it:
                     for entry in it:
                         try:
+                            if WhitelistManager.is_path_in_norms(entry.path, wl_norms):
+                                skipped_count += 1
+                                continue
                             if entry.is_file(follow_symlinks=False):
                                 if file_filter and not file_filter(entry.name):
                                     continue
@@ -3080,6 +3123,9 @@ class JunkScanner:
                     with os.scandir(base_path) as it:
                         for entry in it:
                             try:
+                                if WhitelistManager.is_path_in_norms(entry.path, wl_norms):
+                                    skipped_count += 1
+                                    continue
                                 if entry.is_file(follow_symlinks=False):
                                     sz = entry.stat(follow_symlinks=False).st_size
                                     if dry_run:
