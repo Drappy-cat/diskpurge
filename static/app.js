@@ -24,6 +24,7 @@ const state = {
     categorySortOverrides: {},
     expandedCategories: new Set(),
     isScanning: false,
+    hasScanned: false,
 
     // Multi-drive & Hidden scan scope
     activeDrive: 'C:',
@@ -489,11 +490,17 @@ function updateDiskUI(disk, rb, isAdmin) {
 // VIEW 1: Multi-Disk & Hidden Junk Scanner
 // =========================================================================
 
-async function runScan() {
+async function runScan(options = {}) {
     if (state.isScanning) return;
     state.isScanning = true;
 
-    if (state.activeView !== 'junk_cleaner') {
+    const {
+        autoSwitch = true,
+        silentToast = false,
+        toastLabel = 'Pemindaian',
+    } = options;
+
+    if (autoSwitch && state.activeView !== 'junk_cleaner') {
         switchView('junk_cleaner');
     }
 
@@ -558,6 +565,7 @@ async function runScan() {
         state.categories = data.categories || {};
         state.safetyBreakdown = data.safety_breakdown || null;
         state.usageBreakdown = data.usage_breakdown || null;
+        state.hasScanned = true;
         state.selectedPaths.clear();
         state.selectedBytes = 0;
 
@@ -576,7 +584,9 @@ async function runScan() {
         updateIntelSummaryStrip(data.safety_breakdown, data.hidden_bytes || 0);
         renderCategories();
 
-        showToast(`Pemindaian selesai (${data.scan_duration_sec}s): ${data.total_junk_formatted} ditemukan.`, 'success');
+        if (!silentToast) {
+            showToast(`${toastLabel} selesai (${data.scan_duration_sec}s): ${data.total_junk_formatted} ditemukan.`, 'success');
+        }
     } catch (err) {
         console.error('Scan error:', err);
         showToast('Gagal melakukan pemindaian: ' + err.message, 'error');
@@ -842,6 +852,18 @@ function renderCategories() {
     const catEntries = Object.entries(state.categories);
     if (catEntries.length === 0) {
         container.classList.add('hidden');
+        const heading = emptyState.querySelector('h3');
+        const desc = emptyState.querySelector('p');
+        const scanBtn = document.getElementById('btn-scan-empty');
+        if (state.hasScanned) {
+            if (heading) heading.textContent = 'Semua Bersih: Tidak Ada Sisa Sampah';
+            if (desc) desc.textContent = 'Pemindaian terbaru pada cakupan disk ini tidak menemukan sisa cache atau file sampah.';
+            if (scanBtn) scanBtn.textContent = 'Pindai Ulang Disk';
+        } else {
+            if (heading) heading.textContent = 'Siap Memindai Sampah di Semua Disk';
+            if (desc) desc.innerHTML = 'Klik <strong>Pindai Semua Disk</strong> untuk memeriksa cache sistem Windows, folder tersembunyi, Recycle Bin per drive, cache browser, dan cache developer. File sistem inti Windows tetap dilindungi.';
+            if (scanBtn) scanBtn.textContent = 'Mulai Pemindaian';
+        }
         emptyState.classList.remove('hidden');
         return;
     }
@@ -1972,10 +1994,9 @@ async function cleanDuplicateDrivers() {
         const data = await res.json();
         cOut.textContent = (data.message || '') + '\n\n' + (data.details || []).join('\n');
         if (data.status === 'success') {
-            showToast(data.message, 'success');
-            state.historyLoaded = false;
+            showToast(data.message + ' Memindai ulang daftar driver...', 'success');
             if (data.new_disk_info) updateDiskUI(data.new_disk_info, state.recycleBin, state.isAdmin);
-            fetchDuplicateDrivers(false);
+            await rescanAfterDeletion('drivers');
         } else {
             showToast(data.message || 'Gagal menghapus driver.', 'error');
         }
@@ -2040,9 +2061,9 @@ async function runDismCleanup() {
         const data = await res.json();
         if (data.status === 'success') {
             consoleOutput.textContent = `[SUKSES] ${data.message}\n\n${data.output || ''}`;
-            showToast('Pembersihan DISM WinSxS selesai.', 'success');
-            state.historyLoaded = false;
+            showToast('Pembersihan DISM WinSxS selesai. Memindai ulang status sistem...', 'success');
             if (data.new_disk_info) updateDiskUI(data.new_disk_info, state.recycleBin, state.isAdmin);
+            await rescanAfterDeletion('dism');
         } else {
             consoleOutput.textContent = `[ERROR] ${data.message}\n\n${data.output || ''}`;
             showToast(data.message, 'error');
@@ -2067,8 +2088,8 @@ async function setHibernation(mode) {
         const data = await res.json();
         if (data.status === 'success') {
             showToast(data.message, 'success');
-            fetchSystemToolsStatus();
             if (data.new_disk_info) updateDiskUI(data.new_disk_info, state.recycleBin, state.isAdmin);
+            await rescanAfterDeletion('hibernation');
         } else {
             showToast(data.message, 'error');
         }
@@ -2298,6 +2319,61 @@ function closeConfirmModal() {
     }
 }
 
+async function rescanAfterDeletion(scope = 'junk') {
+    state.historyLoaded = false;
+    state.storageData = null;
+
+    await fetchDiskStatus(false, state.activeDrive);
+    const hasJunkScope = state.hasScanned || Object.keys(state.categories || {}).length > 0;
+
+    if (scope === 'large' || scope === 'single_large') {
+        state.largeSelectedPaths.clear();
+        updateLargeSelectedCounter();
+        await fetchLargeFiles();
+        if (hasJunkScope) {
+            await runScan({ autoSwitch: false, silentToast: true, toastLabel: 'Pemindaian ulang' });
+        }
+    } else if (scope === 'duplicates') {
+        state.duplicateSelectedPaths.clear();
+        updateDuplicateSelectedCounter();
+        await fetchDuplicates(false);
+        if (hasJunkScope) {
+            await runScan({ autoSwitch: false, silentToast: true, toastLabel: 'Pemindaian ulang' });
+        }
+    } else if (scope === 'dep') {
+        await fetchProjectDependencies(false);
+        if (hasJunkScope) {
+            await runScan({ autoSwitch: false, silentToast: true, toastLabel: 'Pemindaian ulang' });
+        }
+    } else if (scope === 'drivers') {
+        await fetchDuplicateDrivers(false);
+    } else if (scope === 'dism' || scope === 'hibernation') {
+        await fetchSystemToolsStatus();
+        if (scope === 'dism') {
+            await analyzeWinSxS();
+        }
+        if (hasJunkScope) {
+            await runScan({ autoSwitch: false, silentToast: true, toastLabel: 'Pemindaian ulang' });
+        }
+    } else if (scope === 'recycle_bin') {
+        if (hasJunkScope || state.activeView === 'junk_cleaner') {
+            await runScan({ autoSwitch: false, silentToast: false, toastLabel: 'Pemindaian ulang' });
+        }
+        if (state.largeLoaded) await fetchLargeFiles();
+        if (state.duplicatesLoaded) await fetchDuplicates(false);
+    } else {
+        await runScan({ autoSwitch: false, silentToast: false, toastLabel: 'Pemindaian ulang' });
+        if (state.largeLoaded) await fetchLargeFiles();
+        if (state.duplicatesLoaded) await fetchDuplicates(false);
+    }
+
+    if (state.activeView === 'storage_analyzer') {
+        await fetchStorageAnalyzer();
+    } else if (state.activeView === 'system_tools' && state.systemSubTab === 'history') {
+        await fetchCleaningHistory(false);
+    }
+}
+
 async function executeClean() {
     const dryRun = document.getElementById('modal-dry-run-chk').checked;
     const modeRadio = document.querySelector('input[name="modal-delete-mode"]:checked');
@@ -2331,20 +2407,27 @@ async function executeClean() {
                 const msg = moveToRecycle
                     ? `Berhasil memindahkan ${data.deleted_count.toLocaleString()} item ke Recycle Bin (${data.freed_formatted}).`
                     : `Berhasil membersihkan ${data.deleted_count.toLocaleString()} item (${data.freed_formatted}).`;
-                showToast(msg, 'success');
+                showToast(`${msg} Memindai ulang...`, 'success');
 
-                state.historyLoaded = false;
                 if (data.new_disk_info) updateDiskUI(data.new_disk_info, data.new_recycle_bin || state.recycleBin, state.isAdmin);
 
-                if (source === 'large' || source === 'single_large') setTimeout(() => fetchLargeFiles(), 450);
-                else if (source === 'duplicates') setTimeout(() => fetchDuplicates(), 450);
-                else {
+                if (source === 'junk') {
+                    state.selectedPaths.clear();
+                    updateSelectedCounter();
                     const banner = document.getElementById('results-banner');
                     document.getElementById('results-title').textContent = moveToRecycle ? 'Dipindahkan ke Recycle Bin' : 'Pembersihan Selesai';
                     document.getElementById('results-desc').textContent =
-                        `${data.deleted_count.toLocaleString()} item diproses (${data.freed_formatted}) | Dilewati: ${data.skipped_count.toLocaleString()} file.`;
+                        `${data.deleted_count.toLocaleString()} item diproses (${data.freed_formatted}) | Dilewati: ${data.skipped_count.toLocaleString()} file. Memindai ulang...`;
                     banner.classList.remove('hidden');
-                    setTimeout(() => runScan(), 600);
+                }
+
+                await rescanAfterDeletion(source);
+
+                if (source === 'junk') {
+                    document.getElementById('results-desc').textContent =
+                        `${data.deleted_count.toLocaleString()} item diproses (${data.freed_formatted}) | Dilewati: ${data.skipped_count.toLocaleString()} file. Pemindaian ulang selesai.`;
+                } else {
+                    showToast('Pemindaian ulang selesai.', 'success');
                 }
             }
         } else {
@@ -2370,10 +2453,20 @@ window.cleanSpecificCategory = async function(categoryId, minAgeDays = 0) {
         });
         const data = await res.json();
         if (data.status === 'success') {
-            state.historyLoaded = false;
-            showToast(`Berhasil dibersihkan: ${data.freed_formatted || '0 B'} (${data.deleted_count || 0} item).`, 'success');
+            const summaryInfo = data.freed_formatted
+                ? `${(data.deleted_count || 0).toLocaleString()} item (${data.freed_formatted})`
+                : (data.message || 'Kategori dibersihkan');
+            showToast(`Berhasil dibersihkan: ${summaryInfo}. Memindai ulang...`, 'success');
             if (data.new_disk_info) updateDiskUI(data.new_disk_info, data.new_recycle_bin || state.recycleBin, state.isAdmin);
-            setTimeout(() => runScan(), 600);
+
+            const banner = document.getElementById('results-banner');
+            document.getElementById('results-title').textContent = 'Kategori Dibersihkan';
+            document.getElementById('results-desc').textContent = `${summaryInfo}. Memindai ulang...`;
+            banner.classList.remove('hidden');
+
+            await rescanAfterDeletion('junk');
+
+            document.getElementById('results-desc').textContent = `${summaryInfo}. Pemindaian ulang selesai.`;
         } else {
             showToast('Gagal: ' + data.message, 'error');
         }
@@ -2401,7 +2494,7 @@ window.deleteSingleFileEncoded = async function(btn, source = 'junk') {
         });
         const data = await res.json();
         if (data.status === 'success') {
-            showToast(`Berhasil dihapus (${data.freed_formatted})`, 'success');
+            showToast(`Berhasil dihapus (${data.freed_formatted}). Memindai ulang...`, 'success');
             state.selectedPaths.delete(p);
             state.largeSelectedPaths.delete(p);
             updateSelectedCounter();
@@ -2409,9 +2502,8 @@ window.deleteSingleFileEncoded = async function(btn, source = 'junk') {
             const prefix = source === 'large' ? 'row-large-' : (source === 'dep' ? 'row-dep-' : 'row-');
             const row = document.getElementById(`${prefix}${encodePathId(p)}`);
             if (row) row.remove();
-            if (source === 'large') state.largeFiles = state.largeFiles.filter(x => x.path !== p);
-            else if (source === 'dep') state.dependencies = state.dependencies.filter(x => x.path !== p);
             if (data.new_disk_info) updateDiskUI(data.new_disk_info, data.new_recycle_bin || state.recycleBin, state.isAdmin);
+            await rescanAfterDeletion(source);
         } else {
             showToast('Gagal menghapus file.', 'error');
         }
@@ -2447,9 +2539,17 @@ async function emptyRecycleBin(targetDrive = state.activeDrive || 'C:') {
         });
         const data = await res.json();
         if (data.status === 'success') {
-            state.historyLoaded = false;
-            showToast('Recycle Bin berhasil dikosongkan.', 'success');
-            fetchDiskStatus(false, state.activeDrive);
+            showToast(`Recycle Bin (${label}) berhasil dikosongkan. Memindai ulang...`, 'success');
+            if (state.activeView === 'junk_cleaner') {
+                const banner = document.getElementById('results-banner');
+                document.getElementById('results-title').textContent = 'Recycle Bin Dikosongkan';
+                document.getElementById('results-desc').textContent = `Recycle Bin ${label} dikosongkan. Memindai ulang...`;
+                banner.classList.remove('hidden');
+                await rescanAfterDeletion('recycle_bin');
+                document.getElementById('results-desc').textContent = `Recycle Bin ${label} dikosongkan. Pemindaian ulang selesai.`;
+            } else {
+                await rescanAfterDeletion('recycle_bin');
+            }
         } else {
             showToast('Gagal mengosongkan Recycle Bin.', 'error');
         }

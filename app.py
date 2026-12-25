@@ -325,6 +325,12 @@ class CleanerHTTPHandler(BaseHTTPRequestHandler):
             self.send_json({"status": "pong", "version": "3.6.0", "is_admin": is_admin()}, is_head=is_head)
             return
 
+        if path == "/favicon.ico" and not (STATIC_DIR / "favicon.ico").is_file():
+            self.send_response(204)
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return
+
         # Static files serving
         if path == "/" or path == "":
             file_name = "index.html"
